@@ -1,0 +1,14 @@
+{
+  "theme": "dark",
+  "close_to_tray": true,
+  "tray_popups": true,
+  "email_enabled": false,
+  "email_resolved": true,
+  "smtp_host": "smtp.example.com",
+  "smtp_port": 587,
+  "smtp_security": "starttls",
+  "smtp_user": "",
+  "smtp_password": "",
+  "mail_from": "alerts@example.com",
+  "mail_to": "you@example.com"
+}

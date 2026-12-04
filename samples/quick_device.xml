@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sV --version-light --top-ports 200 -n --max-retries 1 --host-timeout 90s --open -T4 -oX x.xml 192.168.1.10">
+<scaninfo type="syn" protocol="tcp" numservices="12" services="21-23,25,53,80,110,135,139,443,445,3389"/>
+<host><status state="up"/><address addr="192.168.1.10" addrtype="ipv4"/><address addr="AA:BB:CC:00:00:10" addrtype="mac" vendor="Raspberry Pi Foundation"/>
+<ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="8.2p1"/></port>
+<port protocol="tcp" portid="80"><state state="open"/><service name="http" product="nginx"/></port>
+<port protocol="tcp" portid="443"><state state="open"/><service name="https" product="nginx"/></port></ports></host></nmaprun>

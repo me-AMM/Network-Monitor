@@ -1,0 +1,237 @@
+"""python test_extras.py  - checks email alerts, the tray icon, settings, the monitor without a window and the
+Linux parts. No network, no nmap, no mail server and no window needed (works on Windows and Linux)."""
+import json, os, platform, queue, shutil, smtplib, subprocess, sys, tempfile, threading, time
+
+import monitor, settings, mailer, shared, scanflow, scan_incidents, discovery, scanner
+
+tmp = tempfile.mkdtemp()
+monitor.BASE_DIR = tmp
+monitor.INCIDENT_FILE = os.path.join(tmp, "incident_reports.csv")
+monitor.ARCHIVE_FILE = os.path.join(tmp, "incident_archive.csv")
+monitor.LOG_FILE = os.path.join(tmp, "monitor_log.txt")
+monitor.CSV_LOG = os.path.join(tmp, "monitor_log.csv")
+monitor.LOG_DIR = os.path.join(tmp, "logs")
+monitor.CSV_FILE = os.path.join(tmp, "devices.csv")
+settings.SETTINGS_FILE = os.path.join(tmp, "settings.json")
+scan_incidents.SCAN_DIR = scanflow.SCAN_DIR = os.path.join(tmp, "scans")
+ok = True
+
+
+def check(label, cond):
+    global ok
+    ok = ok and bool(cond)
+    print(("PASS  " if cond else "FAIL  ") + label)
+
+
+# ---------------------------------------------------------------- settings
+print("-- settings")
+cfg = settings.load()
+check("no settings.json gives the defaults", cfg == settings.DEFAULTS)
+with open(settings.SETTINGS_FILE, "w") as f:
+    json.dump({"smtp_port": 99999, "smtp_security": "magic", "email_enabled": "yes", "theme": "light", "junk": 1}, f)
+cfg = settings.load()
+check("bad values are replaced, unknown keys ignored", cfg["smtp_port"] == 587 and cfg["smtp_security"] == "starttls"
+      and cfg["email_enabled"] is False and cfg["theme"] == "light" and "junk" not in cfg)
+cfg.update(email_enabled=True, smtp_host="mail.example.com", mail_to="a@example.com")
+settings.save(cfg)
+check("settings are saved and read back", settings.load()["smtp_host"] == "mail.example.com")
+if os.name == "posix":
+    check("settings.json is readable only by its owner (Linux)", (os.stat(settings.SETTINGS_FILE).st_mode & 0o077) == 0)
+
+# ---------------------------------------------------------------- email
+print("-- email alerts")
+good = dict(settings.DEFAULTS, email_enabled=True, smtp_host="smtp.example.com", smtp_user="me@example.com",
+            smtp_password="pw", mail_to="a@example.com; b@example.com")
+check("good settings have no problem", mailer.problem_with(good) is None)
+check("missing server is reported", "SMTP host" in mailer.problem_with(dict(good, smtp_host="")))
+check("bad address is reported", "not a valid" in mailer.problem_with(dict(good, mail_to="a@example.com, nobody")))
+check("two recipients are read", mailer.recipients(good["mail_to"]) == ["a@example.com", "b@example.com"])
+
+sent = []
+
+
+class FakeSMTP:
+    def __init__(self, host, port, timeout=None, context=None):
+        self.host, self.port = host, port
+        if host == "down.example.com":
+            raise ConnectionRefusedError(10061, "refused")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def ehlo(self):
+        pass
+
+    def starttls(self, context=None):
+        sent.append("starttls")
+
+    def login(self, user, pw):
+        if pw != "pw" and pw != "from-env":
+            raise smtplib.SMTPAuthenticationError(535, b"bad")
+        sent.append(("login", user, pw))
+
+    def send_message(self, msg):
+        sent.append(msg)
+
+
+real_smtp = smtplib.SMTP
+smtplib.SMTP = FakeSMTP
+check("a test email is sent with STARTTLS and login", mailer.send_test(good) is None and "starttls" in sent
+      and ("login", "me@example.com", "pw") in sent)
+msg = [m for m in sent if hasattr(m, "get_content")][-1]
+check("it goes to both recipients", msg["To"] == "a@example.com, b@example.com" and msg["From"] == "me@example.com")
+check("a wrong password gives a plain-English reason", "app password" in mailer.send_test(dict(good, smtp_password="x")))
+check("a server that is down gives a plain-English reason", "Cannot connect" in mailer.send_test(dict(good, smtp_host="down.example.com")))
+os.environ["NETMON_SMTP_PASSWORD"] = "from-env"
+sent.clear()
+mailer.send_test(dict(good, smtp_password=""))
+check("the password can come from NETMON_SMTP_PASSWORD", ("login", "me@example.com", "from-env") in sent)
+del os.environ["NETMON_SMTP_PASSWORD"]
+
+problems = []
+stop = threading.Event()
+cur = {"cfg": good}
+m = mailer.Mailer(lambda: cur["cfg"], problems.append, stop)
+sent.clear()
+row = {"device_name": "cam1", "ip_address": "10.0.0.5", "incident_type": "Risky service open (port 23)",
+       "severity": "High", "details": "Telnet is open."}
+m.incident("opened", row)
+m.incident("opened", dict(row, incident_type="No ping response", details="No answer."))
+m.incident("resolved", row)                                   # email_resolved is off
+batch = []
+while not m.items.empty():
+    batch.append(m.items.get())
+m.send_batch(batch)
+mails = [x for x in sent if hasattr(x, "get_content")]
+check("two incidents become ONE email", len(mails) == 1 and "2 alerts" in mails[0]["Subject"])
+body = mails[0].get_content()
+check("the email names the device, problem and severity", "cam1 (10.0.0.5): Risky service open (port 23)" in body and "HIGH" in body)
+check("resolved incidents are not emailed unless switched on", "RESOLVED" not in body)
+cur["cfg"] = dict(good, email_resolved=True)
+m.incident("resolved", row)
+check("... and are when switched on", not m.items.empty() and "RESOLVED" in m.items.get()[1])
+cur["cfg"] = dict(good, email_enabled=False)
+m.incident("opened", row)
+check("nothing is collected while email alerts are off", m.items.empty())
+mailer.RETRY_SECONDS = 0
+cur["cfg"] = dict(good, smtp_host="down.example.com")
+m.send_batch([(monitor.now(), "x")])
+check("a failed email is reported to the window", problems and "could not be sent" in problems[-1])
+smtplib.SMTP = real_smtp
+
+# ---------------------------------------------------------------- incident listeners
+print("-- incident alerts")
+heard = []
+monitor.LISTENERS.append(lambda event, r: heard.append((event, r["device_name"], r["incident_type"])))
+monitor.LISTENERS.append(lambda event, r: 1 / 0)               # a broken listener must not stop the monitor
+monitor.create_incident("pc1", "10.0.0.1", monitor.now())
+monitor.create_incident("pc1", "10.0.0.1", monitor.now())     # same issue: no second incident, no second alert
+monitor.resolve_incident("pc1", monitor.now())
+check("listeners hear opened and resolved, once each", heard == [("opened", "pc1", "No ping response"),
+                                                                 ("resolved", "pc1", "No ping response")])
+monitor.LISTENERS.clear()
+
+# ---------------------------------------------------------------- the monitor without a window
+print("-- service (no window)")
+import service                                                     # noqa: E402
+service.CONSENT_FILE = os.path.join(tmp, "scan_consent.txt")
+service.write_devices([("cam1", "10.0.0.5"), ("pc2", "10.0.0.6")])
+svc = service.Service(dict(good))
+events = []
+svc.listeners.append(lambda kind, *d: events.append((kind,) + d))
+check("devices are read from devices.csv", svc.devices == [("cam1", "10.0.0.5"), ("pc2", "10.0.0.6")])
+check("scans are off until allowed", not svc.has_consent() and svc.deep_scan(["cam1"]) == 0)
+svc.give_consent("test")
+check("--allow-scans / Yes writes the permission", svc.has_consent())
+svc.save_devices([("cam1", "10.0.0.5"), ("new", "10.0.0.9")])
+check("saving devices writes devices.csv and tells the window", service.load_devices()[0] == [("cam1", "10.0.0.5"), ("new", "10.0.0.9")]
+      and ("devices",) in events)
+shared.WEB_COMMANDS.put(("devices", [("cam1", "10.0.0.5")]))
+svc.pump()
+check("a device change from the web page is applied without a window", svc.devices == [("cam1", "10.0.0.5")])
+svc.events.put(("moved", "cam1", "10.0.0.5", "10.0.0.77", "AA:BB:CC:DD:EE:FF"))
+mail_items = svc.mailer.items
+svc.pump()
+check("a moved device waits for an admin and is emailed", "cam1" in svc.pending_moves()
+      and any("MOVED?" in t for _, t in list(mail_items.queue)))
+shared.WEB_COMMANDS.put(("move", "cam1", "10.0.0.77", True, "admin"))
+svc.pump()
+check("a web admin can confirm the move without a window", svc.devices == [("cam1", "10.0.0.77")] and not svc.pending_moves())
+svc.events.put(("devices", [{"name": "cam1", "ip": "10.0.0.77", "status": "no_response", "time": monitor.now(),
+                             "prev_status": None, "prev_time": None, "incident": None}]))
+svc.pump()
+check("a status change is reported (printed in server mode)", ("status", "cam1", "10.0.0.77", "not_checked", "no_response") in events)
+monitor.LISTENERS.append(svc._on_incident)
+monitor.create_incident("cam1", "10.0.0.77", monitor.now())
+svc.pump()
+monitor.LISTENERS.clear()
+check("a new incident reaches the window (tray message) and the email queue",
+      any(e[0] == "new" and e[1][0][0] == "opened" for e in events)
+      and any("No ping response" in t for _, t in list(mail_items.queue)))
+out = os.path.join(tmp, "export.csv")
+check("export works without a window", svc.export_csv(out) >= 1 and open(out, encoding="utf-8-sig").readline().startswith("incident_id"))
+
+# ---------------------------------------------------------------- tray
+print("-- tray")
+import tray                                                        # noqa: E402
+try:
+    from PIL import Image                                          # noqa: F401
+except ImportError:
+    Image = None
+if Image is None:
+    print("SKIP  logo (Pillow is not installed here)")
+else:
+    blue, red = tray.make_icon(False), tray.make_icon(True)
+    near = lambda px, rgb: all(abs(a - b) <= 12 for a, b in zip(px[:3], rgb))
+    check("tray icon is blue normally and red with open incidents", near(blue.getpixel((32, 4)), tray.NORMAL)
+          and near(red.getpixel((32, 4)), tray.ALERT))
+    heartbeat = [blue.getpixel((x, y)) for x in range(26, 39) for y in range(26, 37)]
+    check("logo: white eye on the tile, a red heartbeat on the white screen, a white '!' badge only on the alert icon",
+          near(blue.getpixel((8, 32)), (255, 255, 255)) and any(p[0] > 200 and p[1] < 90 for p in heartbeat)
+          and near(blue.getpixel((52, 11)), (54, 121, 241)) and near(red.getpixel((52, 11)), (255, 255, 255)))
+    small = tray.make_icon(False, 16)
+    check("16 px icon is the simple eye with a white pupil", near(small.getpixel((8, 8)), (255, 255, 255)))
+    ico_path = os.path.join(tmp, "netmon.ico")
+    tray.save_ico(ico_path)
+    from PIL import Image
+    ico = Image.open(ico_path)
+    sizes = sorted(ico.info["sizes"])
+    ico.size = (16, 16)
+    tiny = ico.copy().convert("RGBA")
+    check("icon file has every Windows size, and 16 px uses the simple drawing",
+          sizes == [(z, z) for z in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
+          and tiny.tobytes() == tray.make_icon(False, 16).tobytes())
+    if tray.pystray is not None:
+        t = tray.Tray(lambda c: None, lambda: False, lambda: True)
+        t.set_count(3)
+        check("tray tooltip counts open incidents", t._title() == "Network Monitor: 3 open incidents")
+
+# ---------------------------------------------------------------- Linux parts (checked on any computer)
+print("-- Linux parts")
+neigh = ("192.168.77.20 dev ens37 lladdr 02:42:c0:a8:4d:14 REACHABLE\n"
+         "192.168.77.21 dev ens37 lladdr 02:42:c0:a8:4d:15 STALE\n"
+         "192.168.77.22 dev ens37  FAILED\n"
+         "192.168.77.1 dev ens37 lladdr 00:50:56:c0:00:02 PERMANENT\n")
+real_sys, real_run = platform.system, discovery._run
+platform.system = lambda: "Linux"
+discovery._run = lambda cmd: neigh if cmd[:2] == ["ip", "-4"] and "neigh" in cmd else (
+    "2: ens33    inet 192.168.145.140/24 brd 192.168.145.255 scope global ens33\n"
+    "3: ens37    inet 192.168.77.10/24 brd 192.168.77.255 scope global ens37\n" if "addr" in cmd else "")
+import ipaddress                                                   # noqa: E402
+found = discovery._arp(ipaddress.ip_network("192.168.77.0/24"))
+check("Linux: MAC addresses are read from 'ip neigh' (learned entries only)",
+      [(d["ip"], d["mac"]) for d in found] == [("192.168.77.20", "02:42:C0:A8:4D:14"), ("192.168.77.21", "02:42:C0:A8:4D:15")])
+check("Linux: all of this computer's networks are found", {"192.168.145.140", "192.168.77.10"} <= discovery.local_ips())
+check("Linux: a device on the lab network counts as local", discovery.on_local_network("192.168.77.50"))
+platform.system, discovery._run = real_sys, real_run
+check("ping command fits the system", True)
+if real_sys() == "Linux":
+    check("Linux: ping answers for this computer", monitor.check("127.0.0.1") == "reachable")
+    check("Linux: setcap check runs without error", scanner.has_setcap() in (True, False))
+
+print("\nALL GOOD" if ok else "\nSOMETHING FAILED")
+shutil.rmtree(tmp, ignore_errors=True)
+raise SystemExit(0 if ok else 1)

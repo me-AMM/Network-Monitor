@@ -1,0 +1,552 @@
+import csv, glob, os, platform, re, shutil, subprocess, sys, threading, time
+from datetime import datetime, timedelta
+
+import csv_safe, events            # spreadsheet-safe cells (NM-SEC-03) and the tamper-evident log (NM-SEC-04)
+
+if getattr(sys, "frozen", False):                  # running as the packaged .exe
+    BASE_DIR = os.path.dirname(sys.executable)     # keep devices.csv and the logs next to the .exe
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BUNDLE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)              # files packed inside the .exe (read-only)
+
+
+def data_file(name):
+    """A file the user may change (rules.csv, device_types.csv): kept next to the program.
+    The .exe copies its built-in version there the first time."""
+    path = os.path.join(BASE_DIR, name)
+    if not os.path.exists(path) and BUNDLE_DIR != BASE_DIR:
+        try:
+            shutil.copyfile(os.path.join(BUNDLE_DIR, name), path)
+        except OSError:
+            return os.path.join(BUNDLE_DIR, name)
+    return path
+
+
+def resource(name):
+    """A file that only ships with the program, for example the icon."""
+    path = os.path.join(BASE_DIR, name)
+    return path if os.path.exists(path) else os.path.join(BUNDLE_DIR, name)
+
+
+CSV_FILE = os.path.join(BASE_DIR, "devices.csv")            # first line must be: device_name,ip_address
+LOG_FILE = os.path.join(BASE_DIR, "monitor_log.txt")        # easy to read, today only
+CSV_LOG = os.path.join(BASE_DIR, "monitor_log.csv")         # device_name,ip_address,result,timestamp,event
+LOG_DIR = os.path.join(BASE_DIR, "logs")                    # older days: logs/monitor_log_YYYY-MM-DD.txt/.csv
+INCIDENT_FILE = os.path.join(BASE_DIR, "incident_reports.csv")
+ARCHIVE_FILE = os.path.join(BASE_DIR, "incident_archive.csv")   # resolved incidents older than ARCHIVE_AFTER_DAYS
+INTERVAL = 30                                               # seconds between checks
+LOG_KEEP_DAYS = 14                                          # rotated status logs are kept this many days
+ARCHIVE_AFTER_DAYS = 90                                     # resolved incidents move to the archive after this
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"                           # one timestamp format for everything
+
+FIELDS = [
+    "incident_id",
+    "device_name",
+    "ip_address",
+    "incident_type",
+    "severity",
+    "status",
+    "detected_at",
+    "resolved_at",      # empty while the incident is still open
+    "details",
+    "found_by",         # Ping, Quick or Deep (a Quick scan never closes what a Deep scan found)
+]
+CSV_LOG_HEADER = "device_name,ip_address,result,timestamp,event"
+SCAN_PREFIXES = ("Risky service open", "New open port", "Software changed", "Device changed")
+
+if sys.stdout is not None and sys.stdout.isatty():
+    os.system("")  # lets the Windows terminal show colors (skipped in the .exe so no black window flashes)
+
+GREEN, RED, GREY, BOLD, RESET = "\033[92m", "\033[91m", "\033[90m", "\033[1m", "\033[0m"
+COLORS = {"reachable": GREEN, "no_response": RED, "not_checked": GREY}
+
+FILE_LOCK = threading.RLock()   # the ping worker, the scanners and the web page all use incident_reports.csv
+LOG_LOCK = threading.RLock()
+
+ALERTS = []  # warnings shown on the screen (for example a file open in Excel)
+
+
+def now():
+    return datetime.now().strftime(TIME_FORMAT)
+
+
+def warn(message):
+    if message not in ALERTS:
+        ALERTS.append(message)
+
+
+# ---------------------------------------------------------------- devices and ping
+
+def load_devices(path):
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        reader.fieldnames = [h.strip().lower().replace(" ", "_") for h in reader.fieldnames]
+        devices = []
+        for r in reader:
+            name = csv_safe.csv_unsafe(r.get("device_name") or r.get("name") or r.get("device"))
+            ip = csv_safe.csv_unsafe(r.get("ip_address") or r.get("ip"))
+            if name and ip:
+                devices.append((name.strip(), ip.strip()))
+    return devices
+
+
+def check(ip):
+    extra = {}
+    if platform.system() == "Windows":
+        cmd = ["ping", "-n", "1", "-w", "1000", ip]
+        extra["creationflags"] = subprocess.CREATE_NO_WINDOW     # no black window for every ping
+    else:
+        cmd = ["ping", "-c", "1", "-W", "1", ip]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=5,
+                           stdin=subprocess.DEVNULL, **extra)
+    except subprocess.TimeoutExpired:
+        return "no_response"
+    out = r.stdout.upper()
+    return "reachable" if r.returncode == 0 and ("TTL=" in out) else "no_response"
+
+
+# ---------------------------------------------------------------- status logs
+# Written on changes only, plus a short summary each hour. A new file every day; older days move to logs\
+# and are deleted after LOG_KEEP_DAYS days.
+
+_log = {"day": None, "changes": 0}
+_LOG_NAME = re.compile(r"^monitor_log_(\d{4}-\d{2}-\d{2})(?:_\w+)?\.(txt|csv)$")
+
+
+def _today():
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _move_to_log_dir(path, day, tag=""):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    base, ext = os.path.splitext(os.path.basename(path))
+    target = os.path.join(LOG_DIR, f"{base}_{day}{tag}{ext}")
+    n = 2
+    while os.path.exists(target):
+        target = os.path.join(LOG_DIR, f"{base}_{day}{tag}_{n}{ext}")
+        n += 1
+    os.rename(path, target)
+
+
+def _prune_logs(today):
+    cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=LOG_KEEP_DAYS)).strftime("%Y-%m-%d")
+    for path in glob.glob(os.path.join(LOG_DIR, "monitor_log_*.*")):
+        m = _LOG_NAME.match(os.path.basename(path))
+        if m and m.group(1) < cutoff:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def _rotate_if_needed():
+    today = _today()
+    if _log["day"] == today:
+        return
+    with LOG_LOCK:
+        if _log["day"] == today:
+            return
+        for path in (LOG_FILE, CSV_LOG):
+            try:
+                if os.path.exists(path) and os.path.getsize(path) > 0:
+                    day = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d")
+                    if day != today:
+                        _move_to_log_dir(path, day)
+            except OSError:
+                warn(f"Cannot move {os.path.basename(path)} to the logs folder. Close it in Excel.")
+        try:   # a log from version 1 has no 'event' column: keep it apart so today's file stays tidy
+            if os.path.exists(CSV_LOG) and os.path.getsize(CSV_LOG) > 0:
+                with open(CSV_LOG, encoding="utf-8") as f:
+                    first = f.readline().strip()
+                if first != CSV_LOG_HEADER:
+                    _move_to_log_dir(CSV_LOG, today, "_old")
+        except OSError:
+            pass
+        _prune_logs(today)
+        _log["day"] = today
+        if not os.path.exists(LOG_FILE) or os.path.getsize(LOG_FILE) == 0:
+            _append(LOG_FILE, f"{'TIME':<19} | {'DEVICE':<10} | {'IP':<15} | STATUS\n" + "-" * 62 + "\n")
+        if not os.path.exists(CSV_LOG) or os.path.getsize(CSV_LOG) == 0:
+            _append(CSV_LOG, CSV_LOG_HEADER + "\n")
+
+
+def _append(path, text):
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+    except PermissionError:
+        warn(f"Cannot write to {os.path.basename(path)}. Close it in Excel.")
+
+
+def append_text(path, text):
+    with LOG_LOCK:
+        _rotate_if_needed()
+        _append(path, text)
+
+
+def log_text(text):
+    append_text(LOG_FILE, text + "\n")
+
+
+def start_logs():
+    log_text(f"=== Monitor started {now()} (status is written on changes only, plus a summary each hour) ===")
+
+
+def _csv_field(value):
+    value = str(csv_safe.csv_safe(value))
+    return '"' + value.replace('"', '""') + '"' if any(c in value for c in ',"\n') else value
+
+
+def log(name, ip, result, ts, prev=None, event="change"):
+    """Writes one status line to both logs."""
+    append_text(CSV_LOG, ",".join(_csv_field(v) for v in (name, ip, result, ts, event)) + "\n")
+    note = ""
+    if prev and prev != "not_checked" and prev != result:
+        note = f"   <-- CHANGED: {prev} -> {result}"
+    log_text(f"{ts} | {name:<10} | {ip:<15} | {result:<11}{note}".rstrip())
+
+
+def log_change(name, ip, before, result, ts):
+    """Logs a check only when the status changed (the first result after 'not checked' counts as a change)."""
+    if before == result:
+        return False
+    _log["changes"] += 1
+    log(name, ip, result, ts, prev=before)
+    return True
+
+
+def log_summary(rows, ts=None):
+    """rows = list of (name, ip, status). One summary line in the text log and one row per device in the CSV."""
+    ts = ts or now()
+    counts = {"reachable": 0, "no_response": 0, "not_checked": 0}
+    for _, _, st in rows:
+        counts[st] = counts.get(st, 0) + 1
+    down = [n for n, _, st in rows if st == "no_response"]
+    text = (f"{ts} | SUMMARY    | {counts['reachable']} reachable, {counts['no_response']} no response, "
+            f"{counts['not_checked']} not checked | {_log['changes']} change{'s' if _log['changes'] != 1 else ''} in the last hour")
+    if down:
+        text += " | no response: " + ", ".join(down[:10]) + (" and more" if len(down) > 10 else "")
+    if events.JOURNAL is not None:
+        text += f" | log anchor {events.head()}"            # proves later what the tamper-evident log said now
+    log_text(text)
+    append_text(CSV_LOG, "".join(",".join(_csv_field(v) for v in (n, ip, st, ts, "hourly")) + "\n" for n, ip, st in rows))
+    _log["changes"] = 0
+
+
+# ---------------------------------------------------------------- incidents
+# incident_reports.csv stays the source of truth. A copy is kept in memory and is read again only when the
+# file changes on disk (for example someone edited it). Every change is written to the file straight away.
+
+_cache = {"rows": None, "stamp": None, "path": None}
+_version = [0]
+
+
+def version():
+    """Goes up by one every time an incident is opened, closed or archived. The window redraws only then."""
+    return _version[0]
+
+
+def current_version():
+    """Like version(), but first notices if someone changed incident_reports.csv outside the app."""
+    with FILE_LOCK:
+        _rows()
+        return _version[0]
+
+
+def _stamp():
+    try:
+        st = os.stat(INCIDENT_FILE)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _guess_found_by(row):
+    t = row.get("incident_type", "")
+    if t == "No ping response":
+        return "Ping"
+    if t.startswith(SCAN_PREFIXES):
+        return "Deep"            # version 1 only had the thorough scan
+    return ""
+
+
+def initialize_incident_report():
+    if not os.path.exists(INCIDENT_FILE):
+        with open(INCIDENT_FILE, "w", newline="", encoding="utf-8") as file:
+            csv.DictWriter(file, fieldnames=FIELDS).writeheader()
+
+
+def _safe_row(row):
+    """The same row with every cell made safe to open in Excel (security task NM-SEC-03)."""
+    return {k: csv_safe.csv_safe(v) for k, v in row.items()}
+
+
+def _write_all(rows, path=None):
+    path = path or INCIDENT_FILE
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(_safe_row(r) for r in rows)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _read_file(path):
+    with open(path, "r", newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        old_format = "found_by" not in (reader.fieldnames or [])
+        rows = []
+        for r in reader:
+            row = {k: csv_safe.csv_unsafe(r.get(k) or "") for k in FIELDS}
+            if not row["found_by"]:
+                row["found_by"] = _guess_found_by(row)
+            rows.append(row)
+    return rows, old_format
+
+
+def _rows():
+    """The cached incident list (do not change it, use the functions below)."""
+    with FILE_LOCK:
+        initialize_incident_report()
+        stamp = _stamp()
+        if _cache["rows"] is None or _cache["path"] != INCIDENT_FILE or stamp != _cache["stamp"]:
+            rows, old_format = _read_file(INCIDENT_FILE)
+            if old_format:                  # add the found_by column to a version 1 file
+                try:
+                    _write_all(rows)
+                    stamp = _stamp()
+                except PermissionError:
+                    warn("Cannot update incident_reports.csv. Close it in Excel.")
+            _cache.update(rows=rows, stamp=stamp, path=INCIDENT_FILE)
+            _version[0] += 1
+        return _cache["rows"]
+
+
+def _commit(rows):
+    _cache.update(rows=rows, stamp=_stamp(), path=INCIDENT_FILE)
+    _version[0] += 1
+
+
+def generate_incident_id():
+    time.sleep(0.000002)            # ids are made from the clock, so two incidents in one call never share one
+    return f"INC-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+
+
+def get_open_incident(device_name, incident_type=None):
+    """Id of an open incident for this device. incident_type=None means any type."""
+    with FILE_LOCK:
+        for incident in _rows():
+            if (incident["device_name"] == device_name and incident["status"] == "Open"
+                    and (incident_type is None or incident["incident_type"] == incident_type)):
+                return incident["incident_id"]
+    return None
+
+
+def open_incidents(device_name=None):
+    with FILE_LOCK:
+        return [dict(r) for r in _rows() if r["status"] == "Open" and (device_name is None or r["device_name"] == device_name)]
+
+
+def create_incident(device_name, ip_address, ts, details="No ping response after a reachable check",
+                    incident_type="No ping response", severity="High", found_by="Ping"):
+    with FILE_LOCK:
+        if get_open_incident(device_name, incident_type):      # one issue = one incident
+            return None
+        rows = _rows()
+        incident = {
+            "incident_id": generate_incident_id(),
+            "device_name": device_name,
+            "ip_address": ip_address,
+            "incident_type": incident_type,
+            "severity": severity,
+            "status": "Open",
+            "detected_at": ts,
+            "resolved_at": "",
+            "details": details,
+            "found_by": found_by,
+        }
+        events.incident_event("INCIDENT_OPENED", incident)       # the journal first, then the CSV file
+        with open(INCIDENT_FILE, "a", newline="", encoding="utf-8") as file:
+            csv.DictWriter(file, fieldnames=FIELDS).writerow(_safe_row(incident))
+        _commit(rows + [incident])
+    _tell("opened", [incident])
+    return incident["incident_id"]
+
+
+def resolve_incident(device_name, ts, details="Device is responding to ping again", incident_type="No ping response",
+                     found_by=None):
+    """Closes open incidents of this device. incident_type=None closes every type; details=None keeps the old text.
+    found_by (a tuple like ("Quick",)) limits it to incidents found that way."""
+    with FILE_LOCK:
+        rows = [dict(r) for r in _rows()]
+        closed = []
+        for incident in rows:
+            if (incident["device_name"] == device_name and incident["status"] == "Open"
+                    and (incident_type is None or incident["incident_type"] == incident_type)
+                    and (found_by is None or incident["found_by"] in found_by)):
+                incident["status"] = "Resolved"
+                incident["resolved_at"] = ts
+                if details is not None:
+                    incident["details"] = details
+                closed.append(incident)
+        for incident in closed:                                  # the journal first, then the CSV file
+            accepted = (incident["details"] or "").endswith("Accepted as normal.")
+            events.incident_event("INCIDENT_ACCEPTED_AS_NORMAL" if accepted else "INCIDENT_RESOLVED", incident)
+        if closed:
+            _write_all(rows)
+            _commit(rows)
+    _tell("resolved", closed)
+    return bool(closed)
+
+
+LISTENERS = []      # functions called as fn("opened" or "resolved", incident) - used for email and tray alerts
+
+
+def _tell(event, incidents):
+    """Tells the listeners, outside the file lock. A listener that fails never stops the monitor."""
+    for incident in incidents:
+        for fn in list(LISTENERS):
+            try:
+                fn(event, dict(incident))
+            except Exception:
+                pass
+
+
+def get_incident_reports():
+    with FILE_LOCK:
+        return [dict(r) for r in _rows()]
+
+
+def archive_old(days=ARCHIVE_AFTER_DAYS, today=None):
+    """Moves resolved incidents older than `days` to incident_archive.csv. Returns how many were moved."""
+    cutoff = ((today or datetime.now()) - timedelta(days=days)).strftime(TIME_FORMAT)
+    with FILE_LOCK:
+        rows = _rows()
+        old = [r for r in rows if r["status"] == "Resolved" and r["resolved_at"] and r["resolved_at"] < cutoff]
+        if not old:
+            return 0
+        old_ids = {r["incident_id"] for r in old}
+        keep = [r for r in rows if r["incident_id"] not in old_ids]
+        for r in old:
+            events.incident_event("INCIDENT_ARCHIVED", r)
+        new_file = not os.path.exists(ARCHIVE_FILE) or os.path.getsize(ARCHIVE_FILE) == 0
+        with open(ARCHIVE_FILE, "a", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=FIELDS)
+            if new_file:
+                writer.writeheader()
+            writer.writerows(_safe_row(r) for r in old)
+        _write_all(keep)
+        _commit(keep)
+        return len(old)
+
+
+def get_all_incidents():
+    """Archived and current incidents together (used for Export CSV)."""
+    with FILE_LOCK:
+        archived = []
+        if os.path.exists(ARCHIVE_FILE):
+            archived, _ = _read_file(ARCHIVE_FILE)
+        return archived + get_incident_reports()
+
+
+def apply_incident_rules(name, ip, before, result, ts):
+    """The rules from the slides, using the same check result as the status screen.
+
+    before = status of the device before this check
+    result = status from this check
+    """
+    if result == "no_response":
+        # reachable, then no response -> open ONE incident at the first failed check
+        # repeated failure            -> create_incident does nothing, same incident stays open
+        # first check fails           -> before is not_checked, so no incident yet
+        if before == "reachable":
+            create_incident(name, ip, ts)
+    elif get_open_incident(name, "No ping response"):
+        # reply after an outage -> close the incident and save the recovery time
+        resolve_incident(name, ts)
+    return get_open_incident(name)
+
+
+# ---------------------------------------------------------------- screen (python monitor.py, no window)
+
+def show(devices, states):
+    print("\033[H\033[J", end="")
+    print(f"{BOLD}=== Network Monitor ==={RESET}  (checks every {INTERVAL}s, Ctrl+C to stop)\n")
+    for name, ip in devices:
+        st = states[name]
+        print(f"{name:<8} ------ ip {ip:<15} {COLORS[st['status']]}{st['status']}{RESET}")
+        print(f"         last checked : {st['time']}")
+        if st["prev_status"]:
+            c = COLORS[st["prev_status"]]
+            print(f"         last ping was: {c}{st['prev_status']}{RESET} at {st['prev_time']}")
+        else:
+            print(f"         last ping was: {GREY}none yet{RESET}")
+        if st["incident"]:
+            print(f"         incident     : {RED}OPEN {st['incident']}{RESET}")
+        else:
+            print(f"         incident     : {GREY}none{RESET}")
+        print()
+    while ALERTS:
+        print(f"{RED}! {ALERTS.pop(0)}{RESET}")
+
+
+# ---------------------------------------------------------------- main loop
+
+def main(max_rounds=None):
+    devices = load_devices(CSV_FILE)
+    if not devices:
+        print("No devices found in devices.csv (first line must be: device_name,ip_address)")
+        return
+
+    initialize_incident_report()
+    states = {
+        name: {"status": "not_checked", "time": "never",
+               "prev_status": None, "prev_time": None,
+               "incident": get_open_incident(name)}
+        for name, _ in devices
+    }
+
+    start_logs()
+    show(devices, states)
+    hour = datetime.now().strftime("%Y%m%d%H")
+
+    round_no = 0
+    try:
+        while max_rounds is None or round_no < max_rounds:
+            start = time.time()
+            round_no += 1
+            for name, ip in devices:
+                st = states[name]
+                before = st["status"]
+                result = check(ip)
+                ts = now()
+
+                if before != "not_checked":
+                    st["prev_status"], st["prev_time"] = before, st["time"]
+                st["status"], st["time"] = result, ts
+
+                log_change(name, ip, before, result, ts)
+                try:
+                    st["incident"] = apply_incident_rules(name, ip, before, result, ts)
+                except PermissionError:
+                    warn("Cannot write to incident_reports.csv. Close it in Excel.")
+            if datetime.now().strftime("%Y%m%d%H") != hour:
+                hour = datetime.now().strftime("%Y%m%d%H")
+                log_summary([(n, ip, states[n]["status"]) for n, ip in devices])
+            show(devices, states)
+            time.sleep(max(0, INTERVAL - (time.time() - start)))
+    except KeyboardInterrupt:
+        log_text(f"=== Monitor stopped {now()} ===")
+        print("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()

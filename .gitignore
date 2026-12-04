@@ -1,0 +1,31 @@
+# --- Secrets & keys (NEVER commit) ---
+secret.key
+web_key.pem
+web_cert.pem
+users.json
+settings.json
+.env
+
+# --- Runtime data (contains your real network info) ---
+devices.csv
+incident_reports.csv
+incident_archive.csv
+admin_actions.log
+scan_consent.txt
+networkmonitor.lock
+monitor_log.*
+journal/
+logs/
+scans/
+backups/
+
+# --- Build output / local files ---
+*.exe
+*.lnk
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+.venv/
+venv/

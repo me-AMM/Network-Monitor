@@ -1,0 +1,197 @@
+port,service,title,meaning,risk,opens_incident,action
+7,Echo,Echo service (old test),Old test service that sends back whatever it receives. It can be abused to flood other machines.,Medium,yes,Turn it off.
+9,Discard,Discard service (old test),Old test service that throws away what it receives. Not needed today.,Low,no,Turn it off if nobody uses it.
+13,Daytime,Daytime service (old),Old service that tells the time as text. Not needed today.,Low,no,Turn it off if nobody uses it.
+17,QOTD,Quote of the day (old test),Old test service. It can be abused to flood other machines.,Medium,yes,Turn it off.
+19,Chargen,Character generator (old test),Old test service that is abused to flood other machines with traffic.,High,yes,Turn it off.
+21,FTP,FTP (file transfer),Old file transfer service that sends passwords without protection.,High,yes,"Turn it off, or switch to SFTP, which is encrypted."
+22,SSH,SSH (secure remote login),Encrypted remote login. Normal on servers and network equipment.,Low,no,Make sure it needs a strong password or key.
+23,Telnet,Telnet (remote login),Remote login that sends passwords without protection. Anyone on the network can read them.,High,yes,Turn Telnet off and use SSH instead.
+25,SMTP,SMTP (email sending),"The device can send email. Normal for mail servers, unusual for anything else.",Medium,no,Check this device is meant to be a mail server.
+37,Time,Time service (old),"Old time service, replaced by NTP.",Low,no,Turn it off if nobody uses it.
+49,TACACS,TACACS (network equipment login),Login service for network equipment. Old versions protect passwords poorly.,Medium,no,Make sure only network equipment can reach it.
+53,DNS,DNS (name lookup),Translates website names into addresses. Normal on routers and servers.,Low,no,No action needed on a router or DNS server.
+69,TFTP,TFTP (simple file transfer),File transfer with no password at all. Often used by network gear.,Medium,yes,Turn it off when it is not being used.
+79,Finger,Finger (user information),Old service that tells anyone who is logged in to this machine.,Medium,yes,Turn it off.
+80,HTTP,Web page (unencrypted),The device has a web page that is not encrypted. Often its admin page.,Low,no,Use the encrypted (HTTPS) page if one exists.
+81,HTTP,Web page (port 81),A web page on an alternative port. Often a camera or router admin page.,Low,no,Check that it needs a password.
+88,Kerberos,Kerberos (Windows login),Part of Windows domain login. Normal on domain controllers.,Low,no,No action needed on a domain controller.
+102,S7,Siemens S7 (industrial control),Controls industrial machines. It has little or no protection built in.,High,yes,Keep it on a separate network that only operators can reach.
+110,POP3,POP3 (email download),Email download that is not encrypted.,Medium,no,Use the encrypted version (POP3S) instead.
+111,RPCbind,RPC (Unix services),Lists the services a Unix or Linux machine offers. Should not be reachable by everyone.,Medium,yes,Turn it off or block it with a firewall.
+113,Ident,Ident service,Old service that tells other machines which user owns a connection.,Low,no,Turn it off if nobody uses it.
+119,NNTP,Newsgroups (NNTP),Old discussion-group service. Unusual today.,Low,no,Check that it is meant to be running.
+123,NTP,NTP (time sync),Keeps clocks correct. Normal.,Low,no,No action needed.
+135,MSRPC,Windows RPC,Windows internal service. Should not be reachable from other networks.,Medium,yes,Block it with the Windows firewall.
+139,NetBIOS,Old Windows sharing,Old Windows file sharing service that attackers often probe.,Medium,yes,Turn off NetBIOS or block it with the firewall.
+143,IMAP,IMAP (email access),Email access that is not encrypted.,Medium,no,Use the encrypted version (IMAPS) instead.
+161,SNMP,SNMP (device management),Lets tools read device information. Often left on a default password.,Medium,yes,Change the community string or turn it off.
+179,BGP,BGP (internet routing),Routing service used by large routers. Ordinary machines should never offer it.,Medium,yes,Limit it to the routers that need it.
+199,SMUX,SNMP multiplexer,Part of SNMP device management. Rarely needed.,Medium,no,Turn it off if nobody uses it.
+389,LDAP,LDAP (directory),Company directory service. Normal on domain controllers.,Medium,no,Make sure only trusted machines can reach it.
+427,SLP,Service location (SLP),Advertises services on the network. It has been abused to flood other machines and to attack VMware hosts.,Medium,yes,Turn it off if nobody uses it and keep the device updated.
+443,HTTPS,Web page (encrypted),The device has an encrypted web page. Normal.,Low,no,No action needed.
+445,SMB,Windows file sharing (SMB),Windows file sharing. A very common target for attacks and ransomware.,High,yes,Block it with the firewall and keep Windows updated.
+464,Kerberos,Kerberos password change,Part of Windows domain login. Normal on domain controllers.,Low,no,No action needed on a domain controller.
+465,SMTPS,SMTPS (secure email sending),Encrypted email sending. Normal for mail servers.,Low,no,No action needed on a mail server.
+497,Retrospect,Retrospect backup,Backup software service.,Low,no,Check that it is meant to be running.
+502,Modbus,Modbus (industrial control),Controls industrial machines and building systems. It has no password at all.,High,yes,Keep it on a separate network that only operators can reach.
+512,rexec,Remote command (rexec),Very old remote command service that sends passwords without protection.,High,yes,Turn it off and use SSH instead.
+513,rlogin,Remote login (rlogin),Very old remote login that can let people in without a password.,High,yes,Turn it off and use SSH instead.
+514,Shell,Remote shell (rsh),Very old remote command service with almost no protection.,High,yes,Turn it off and use SSH instead.
+515,LPD,Printer service (LPD),Old printer service. Normal on printers.,Medium,no,"No action on a printer. Elsewhere, turn it off."
+543,klogin,Kerberos remote login (old),Old remote login service.,Medium,no,Turn it off and use SSH instead.
+544,kshell,Kerberos remote shell (old),Old remote command service.,Medium,no,Turn it off and use SSH instead.
+548,AFP,Apple file sharing,File sharing for Apple computers.,Medium,no,Make sure only trusted users can reach it.
+554,RTSP,Video streaming,The device streams video. It is probably a camera or recorder.,Medium,no,Change the default camera password and keep its software updated.
+563,NNTPS,Newsgroups (encrypted),Encrypted discussion-group service. Unusual today.,Low,no,Check that it is meant to be running.
+587,Submission,Email sending (secure),Mail submission port. Normal for mail servers.,Low,no,No action needed on a mail server.
+593,RPC over HTTP,Windows RPC over HTTP,Windows internal service reachable through a web port. Normal on Exchange servers and domain controllers.,Medium,no,Make sure only trusted machines can reach it.
+623,IPMI,Server hardware management (IPMI),Lets admins control a server's hardware even when it is switched off. It has well-known weaknesses.,High,yes,Put it on a separate admin network and change the default password.
+631,IPP,Printing (IPP),Network printing service. Normal on printers.,Low,no,No action needed on a printer.
+636,LDAPS,LDAPS (secure directory),Encrypted company directory service.,Low,no,No action needed on a domain controller.
+749,Kerberos admin,Kerberos administration,Manages the Kerberos login service.,Medium,no,Make sure only admin machines can reach it.
+853,DNS over TLS,Encrypted name lookup (DNS over TLS),Encrypted version of DNS. Normal on DNS servers.,Low,no,No action needed on a DNS server.
+873,rsync,rsync (file copy),File copy service that is sometimes open to everyone.,Medium,yes,Require a password or turn it off.
+902,VMware,VMware remote console,VMware management and console service. Normal on VMware hosts and PCs with VMware Workstation.,Medium,no,Make sure only admin machines can reach it.
+990,FTPS,FTP over TLS (encrypted file transfer),Encrypted file transfer. Safer than plain FTP.,Low,no,Make sure it needs strong passwords.
+992,Telnets,Telnet over TLS,Encrypted remote login of an old type.,Medium,no,Use SSH instead if you can.
+993,IMAPS,IMAPS (secure email access),Encrypted email access. Normal.,Low,no,No action needed.
+995,POP3S,POP3S (secure email download),Encrypted email download. Normal.,Low,no,No action needed.
+1080,SOCKS,SOCKS proxy,A proxy that can be abused to hide traffic.,Medium,yes,Turn it off unless it was set up on purpose.
+1099,Java RMI,Java remote objects (RMI),Lets programs call Java code remotely. Often allows running commands without a password.,High,yes,Block it from everything except the machines that need it.
+1194,OpenVPN,OpenVPN,VPN service. Normal on a VPN server.,Low,no,Keep it updated.
+1311,Dell OpenManage,Dell server management page,Admin page for Dell servers.,Medium,no,Make sure only admin machines can reach it.
+1352,Lotus Notes,Lotus Notes / Domino,Email and groupware server.,Low,no,No action needed on a Domino server.
+1433,MSSQL,Microsoft SQL database,A database that should only be reachable by the apps that use it.,High,yes,Block it from everything except the app servers.
+1521,Oracle,Oracle database,A database that should only be reachable by the apps that use it.,High,yes,Block it from everything except the app servers.
+1524,Ingreslock,Ingreslock (often a backdoor),This port is often used by a backdoor that gives anyone a command prompt.,High,yes,Investigate this device straight away. Disconnect it if you did not expect this.
+1720,H.323,Video calls (H.323),Video conferencing service. Normal on conference systems.,Low,no,No action needed on a video conference system.
+1723,PPTP,PPTP VPN,Old VPN type with known weaknesses.,Medium,no,Switch to a newer VPN type.
+1883,MQTT,MQTT (smart device messages),Message service for smart devices. Often runs without a password.,Medium,yes,Require a password or restrict access.
+1900,UPnP,UPnP (automatic router setup),Lets programs open ports on the router by themselves. Attackers abuse this.,Medium,no,Turn off UPnP on the router if you do not need it.
+1935,RTMP,Video streaming (RTMP),Live video streaming service.,Low,no,Check that it is meant to be running.
+2000,SCCP,Cisco phone system (SCCP),Phone system service. On MikroTik routers this port is a bandwidth test.,Low,no,No action needed on a phone system.
+2049,NFS,NFS (Unix file sharing),Unix file sharing that can expose files to the whole network.,High,yes,Restrict it to trusted machines or turn it off.
+2082,cPanel,cPanel admin page (unencrypted),Web hosting admin page that is not encrypted.,Medium,no,Use the encrypted page on port 2083 instead.
+2083,cPanel,cPanel admin page (encrypted),Encrypted web hosting admin page.,Low,no,Make sure it needs a strong password.
+2121,FTP,FTP (port 2121),File transfer on another port. It sends passwords without protection.,High,yes,"Turn it off, or switch to SFTP, which is encrypted."
+2222,SSH,SSH (port 2222),Encrypted remote login on another port. Often used by containers and NAS boxes.,Low,no,Make sure it needs a strong password or key.
+2323,Telnet,Telnet (port 2323),Remote login without protection on another port. Often targeted by botnets.,High,yes,Turn Telnet off and use SSH instead.
+2375,Docker,Docker control (no password),Anyone who can reach this can take full control of the machine.,High,yes,Turn it off or protect it with certificates.
+2376,Docker,Docker control (with certificates),Remote control of Docker protected by certificates. Whoever holds a certificate has full control of the machine.,Medium,no,Check who has the certificates.
+2379,etcd,etcd (cluster settings store),Stores the settings and secrets of a Kubernetes cluster. Often open without a password.,High,yes,Block outside access and require certificates.
+2525,SMTP,Email sending (port 2525),Alternative email sending port.,Medium,no,Check this device is meant to be a mail server.
+2869,ICSLAP,Windows media sharing (UPnP),Windows uses this to share media and find devices. Normal on Windows.,Low,no,No action needed.
+3000,HTTP,Web app (port 3000),"A web application, often for development.",Low,no,Check that it is meant to be running.
+3050,Firebird,Firebird database,A database that should only be reachable by the apps that use it.,High,yes,Block it from everything except the app servers.
+3128,Squid,Web proxy (Squid),A proxy that can be abused to hide traffic if anyone can use it.,Medium,yes,Limit who can use it.
+3260,iSCSI,iSCSI (network disk),Gives access to whole disks over the network.,High,yes,Limit it to the servers that use it and require a password (CHAP).
+3268,LDAP,Directory global catalog,Windows directory search service. Normal on domain controllers.,Medium,no,Make sure only trusted machines can reach it.
+3269,LDAPS,Directory global catalog (encrypted),Encrypted Windows directory search. Normal on domain controllers.,Low,no,No action needed on a domain controller.
+3283,ARD,Apple Remote Desktop,Lets admins control Mac computers.,Medium,no,Allow it only from admin machines.
+3306,MySQL,MySQL database,A database that should only be reachable by the apps that use it.,High,yes,Block it from everything except the app servers.
+3389,RDP,Windows remote desktop (RDP),Lets people control this PC remotely. A very common attack target.,High,yes,"Turn it off, or allow it only through a VPN."
+3632,distcc,Distributed compiler (distcc),Lets other machines run programs here. Old versions let anyone run commands.,High,yes,Turn it off or limit it to trusted build machines.
+3690,SVN,Subversion (code storage),Stores program code.,Medium,no,Make sure it needs a password.
+4369,EPMD,Erlang port mapper,Used by RabbitMQ and CouchDB. It can expose the cluster behind it.,Medium,yes,Block outside access.
+4443,HTTPS,"Web page (encrypted, port 4443)",An encrypted web page or admin page.,Low,no,No action needed.
+4444,Unknown,Port 4444 (often hacking tools),Hacking tools and some malware often use this port to control a machine. A normal program may also use it.,High,yes,Find out which program uses it. Disconnect the device if you did not expect this.
+4786,Smart Install,Cisco Smart Install,Lets anyone change a Cisco switch's settings without a password.,High,yes,Turn it off on the switch (no vstack).
+4840,OPC UA,Industrial control (OPC UA),Connects industrial machines and control software.,Medium,yes,Keep it on a separate network that only operators can reach.
+4848,GlassFish,GlassFish admin page,Admin page of a Java application server. Older versions have default passwords.,Medium,yes,Set a strong password and limit who can reach it.
+4899,Radmin,Remote control (Radmin),Lets people control this PC remotely.,High,yes,"Turn it off, or allow it only through a VPN."
+4949,Munin,Munin monitoring,Shares system statistics with a monitoring server.,Low,no,Limit it to the monitoring server.
+5000,HTTP,Web app (port 5000),A web application or device service.,Low,no,Check that it is meant to be running.
+5001,HTTPS,Web page (port 5001),A web page on an alternative port. Often a Synology NAS admin page.,Low,no,Check that it needs a password.
+5038,Asterisk,Phone system control (Asterisk),Lets programs control the phone system.,Medium,yes,Limit who can reach it.
+5060,SIP,Phone system (SIP),Internet phone service. Normal on phones and phone systems.,Low,no,No action needed on a phone system.
+5061,SIPS,Phone system (encrypted SIP),Encrypted internet phone service. Normal on phones and phone systems.,Low,no,No action needed on a phone system.
+5222,XMPP,Chat (XMPP),Chat and messaging service.,Low,no,Check that it is meant to be running.
+5357,WSD,Windows device discovery (WSD),Lets Windows find printers and other devices. Normal on Windows.,Low,no,No action needed.
+5432,PostgreSQL,PostgreSQL database,A database that should only be reachable by the apps that use it.,High,yes,Block it from everything except the app servers.
+5555,ADB,Android debug service,Lets anyone take control of an Android device.,High,yes,Turn off USB/network debugging.
+5601,Kibana,Kibana dashboard,Shows data from Elasticsearch. Often open without a password.,Medium,yes,Turn on a password or block outside access.
+5666,NRPE,Nagios monitoring agent,Lets a Nagios server run checks on this machine.,Medium,no,Limit it to the monitoring server.
+5672,AMQP,Message queue (RabbitMQ),Passes messages between programs. The default guest account may be on.,Medium,no,Remove the default account and limit access.
+5800,VNC-HTTP,VNC through a web page,Lets people see and control the screen through a web browser.,High,yes,Use a strong password or turn it off.
+5900,VNC,VNC (remote screen),Lets people see and control the screen. Often weakly protected.,High,yes,Use a strong password or turn it off.
+5901,VNC,VNC (second screen),Lets people see and control a screen. Often weakly protected.,High,yes,Use a strong password or turn it off.
+5938,TeamViewer,Remote control (TeamViewer),Lets someone control this PC remotely.,Medium,no,Check that it is wanted and uses two-step login.
+5984,CouchDB,CouchDB database,A database that older setups leave without an admin password.,High,yes,Set an admin password and block outside access.
+5985,WinRM,Windows remote management,Lets administrators run commands on this PC remotely.,Medium,yes,Allow it only from admin machines.
+5986,WinRM,Windows remote management (secure),Encrypted Windows remote management.,Low,no,Allow it only from admin machines.
+6000,X11,X11 (Unix screen),Lets other machines see and type into this machine's screen.,High,yes,Turn it off or block it with the firewall.
+6129,DameWare,Remote control (DameWare),Remote control tool for administrators. Older versions had serious security holes.,Medium,yes,Keep it updated and allow it only from admin machines.
+6379,Redis,Redis database,Often runs with no password and can be taken over.,High,yes,Set a password and block outside access.
+6443,Kubernetes,Kubernetes control,Controls a whole Kubernetes cluster.,Medium,yes,Make sure it requires login and only admins can reach it.
+6566,SANE,Scanner sharing (SANE),Shares a document scanner on the network.,Low,no,No action needed.
+6667,IRC,Chat server (IRC),Old chat service. Malware also uses it to receive commands.,Medium,yes,Turn it off unless you run a chat server.
+6881,BitTorrent,File sharing (BitTorrent),Peer-to-peer file sharing program.,Medium,no,Check that it is wanted on this device.
+7001,WebLogic,Oracle WebLogic server,Java application server with many serious security holes in the past.,Medium,yes,Keep it updated and block outside access.
+7443,HTTPS,"Web page (encrypted, port 7443)",An encrypted web page or admin page.,Low,no,No action needed.
+7474,Neo4j,Neo4j database page,Web page of a Neo4j database. Older setups have default passwords.,Medium,yes,Set a strong password and block outside access.
+7547,TR-069,Router remote management,Used by internet providers to manage routers. Often attacked.,Medium,yes,Turn it off if your provider does not need it.
+7680,WUDO,Windows Update sharing,Windows shares updates with nearby PCs. Normal on Windows 10 and 11.,Low,no,No action needed.
+8000,HTTP,Web page (port 8000),A web page or web app on an alternative port.,Low,no,Check that it is meant to be running.
+8001,HTTP,Web page (port 8001),A web page or web app on an alternative port.,Low,no,Check that it is meant to be running.
+8006,Proxmox,Proxmox admin page,Admin page for Proxmox virtual machine hosts.,Medium,no,Allow it only from admin machines.
+8008,HTTP,Web page (port 8008),"A web page, often a smart TV or media device.",Low,no,No action needed on a media device.
+8009,AJP,Chromecast / Tomcat service,"A media device service, or a web server connector.",Low,no,No action needed on a media device.
+8080,HTTP,Web page (port 8080),A web page or admin page on an alternative port.,Low,no,Check that it needs a password.
+8081,HTTP,Web page (port 8081),A web page or admin page on an alternative port.,Low,no,Check that it needs a password.
+8082,HTTP,Web page (port 8082),A web page or admin page on an alternative port.,Low,no,Check that it needs a password.
+8086,InfluxDB,InfluxDB database,Time-series database. Older setups have no password.,Medium,yes,Turn on a password and block outside access.
+8089,Splunk,Splunk management,Management port of Splunk.,Medium,no,Allow it only from admin machines.
+8090,HTTP,Web page (port 8090),A web page or web app on an alternative port.,Low,no,Check that it is meant to be running.
+8123,Home Assistant,Home automation (Home Assistant),Controls smart home devices.,Medium,no,Use a strong password and two-step login.
+8161,ActiveMQ,ActiveMQ admin page,Admin page of a message broker. Often left on the default password.,Medium,yes,Change the default password and limit who can reach it.
+8180,Tomcat,"Web server (Tomcat, port 8180)",Java web server. Its admin page often has default passwords.,Medium,yes,Change the default passwords and limit access to the manager page.
+8291,Winbox,MikroTik router management,Admin tool for MikroTik routers. Has had serious security holes.,Medium,yes,Keep the router updated and limit who can reach this.
+8333,Bitcoin,Bitcoin node,A Bitcoin program runs here. Unexpected on most devices.,Medium,yes,Check that it is wanted. It may be unwanted software.
+8443,HTTPS,"Web page (encrypted, port 8443)",An encrypted web page or admin page.,Low,no,No action needed.
+8500,Consul,Consul service registry,Can allow running commands if it is not locked down.,Medium,yes,Turn on access control and block outside access.
+8554,RTSP,Video streaming (port 8554),The device streams video. It is probably a camera or recorder.,Medium,no,Change the default camera password and keep its software updated.
+8728,MikroTik API,MikroTik router API,Control interface for MikroTik routers.,Medium,yes,Turn it off if unused and limit who can reach it.
+8729,MikroTik API,MikroTik router API (encrypted),Encrypted control interface for MikroTik routers.,Medium,no,Limit who can reach it.
+8787,Ruby DRb,Ruby remote objects (DRb),Lets other machines run Ruby code here.,High,yes,Turn it off or block it with the firewall.
+8834,Nessus,Nessus scanner page,Web page of a security scanner. Normal on the security team's machine.,Low,no,No action needed on a scanner machine.
+8880,HTTP,Web page (port 8880),A web page or web app on an alternative port.,Low,no,Check that it is meant to be running.
+8883,MQTT,MQTT (encrypted),Encrypted message service for smart devices.,Low,no,Make sure it requires a password.
+8888,HTTP,Web page (port 8888),A web page or tool on an alternative port.,Low,no,Check that it is meant to be running.
+9000,HTTP,Web page (port 9000),A web page or tool on an alternative port.,Low,no,Check that it is meant to be running.
+9001,HTTP,Web service (port 9001),A web service on an alternative port. On Windows often a built-in device sharing service.,Low,no,Check that it is meant to be running.
+9042,Cassandra,Cassandra database,A database that should only be reachable by the apps that use it.,High,yes,Block it from everything except the app servers.
+9090,HTTP,Web admin page (port 9090),Often a server admin page (Cockpit) or a monitoring tool (Prometheus).,Medium,no,Check that it needs a password.
+9100,JetDirect,Printer (direct printing),Direct printing port. Normal on printers.,Low,no,No action needed on a printer.
+9200,Elasticsearch,Elasticsearch database,Often open without a password and can leak all its data.,High,yes,Block outside access and turn on a password.
+9300,Elasticsearch,Elasticsearch cluster port,Internal port of Elasticsearch. It should only talk to other cluster members.,Medium,yes,Block it from everything except the cluster.
+9389,ADWS,Active Directory web services,Windows directory service used by admin tools. Normal on domain controllers.,Low,no,No action needed on a domain controller.
+9418,Git,"Git (code sharing, unencrypted)",Shares program code without a password.,Low,no,Check that the code is meant to be shared.
+9443,HTTPS,"Web page (encrypted, port 9443)",An encrypted web page or admin page.,Low,no,No action needed.
+10000,Webmin,Webmin admin page,A powerful admin page for servers with a history of security holes.,Medium,yes,Keep it updated and limit who can reach it.
+10050,Zabbix,Zabbix monitoring agent,Lets a Zabbix server collect data. It can run commands if that is switched on.,Medium,no,Limit it to the monitoring server.
+10051,Zabbix,Zabbix monitoring server,Receives data from Zabbix agents. Normal on a monitoring server.,Low,no,No action needed on a monitoring server.
+10250,Kubelet,Kubernetes node control (kubelet),Can let people run commands inside containers.,High,yes,Require login and block outside access.
+11211,Memcached,Memcached cache,Has no password. It can leak data and be abused to flood other machines.,High,yes,Block outside access.
+15672,RabbitMQ,RabbitMQ admin page,Admin page of a message broker. The default guest account may be on.,Medium,no,Remove the default account and limit who can reach it.
+16992,Intel AMT,Intel remote management (AMT),Lets admins control the PC's hardware remotely. It had a serious login bypass.,High,yes,Update the firmware and turn AMT off if it is not used.
+16993,Intel AMT,"Intel remote management (AMT, encrypted)",Lets admins control the PC's hardware remotely.,Medium,yes,Update the firmware and turn AMT off if it is not used.
+17500,Dropbox,Dropbox LAN sync,Dropbox finds other PCs with Dropbox on the network.,Low,no,No action needed.
+25565,Minecraft,Minecraft game server,A game server.,Low,no,Check that it is meant to be running.
+27017,MongoDB,MongoDB database,Often open without a password and can leak all its data.,High,yes,Block outside access and turn on a password.
+28017,MongoDB,MongoDB web page (old),Web status page of an old MongoDB. It can leak data.,Medium,yes,Turn it off and update MongoDB.
+32400,Plex,Plex media server,A home media server.,Low,no,No action needed.
+32764,Backdoor,Router backdoor (port 32764),Some old routers have a hidden service here that gives full control without a password.,High,yes,Update the router firmware or replace the router.
+34567,DVR,Camera recorder control (port 34567),Control port of many cheap camera recorders. Often has weak passwords.,Medium,yes,Change the default password and update the firmware.
+37215,Huawei,Huawei router service (port 37215),A router service that botnets have used to take over routers.,High,yes,Update the router firmware and block this port.
+37777,Dahua,Dahua camera / recorder,Control port of a Dahua camera or recorder.,Medium,yes,Change the default password and update the firmware.
+49152,MSRPC,Windows RPC (dynamic port),Windows internal service on a high port. Normal on Windows.,Low,no,Block it from other networks with the Windows firewall.
+49153,MSRPC,Windows RPC (dynamic port),Windows internal service on a high port. Normal on Windows.,Low,no,Block it from other networks with the Windows firewall.
+49154,MSRPC,Windows RPC (dynamic port),Windows internal service on a high port. Normal on Windows.,Low,no,Block it from other networks with the Windows firewall.
+49155,MSRPC,Windows RPC (dynamic port),Windows internal service on a high port. Normal on Windows.,Low,no,Block it from other networks with the Windows firewall.
+49156,MSRPC,Windows RPC (dynamic port),Windows internal service on a high port. Normal on Windows.,Low,no,Block it from other networks with the Windows firewall.
+49157,MSRPC,Windows RPC (dynamic port),Windows internal service on a high port. Normal on Windows.,Low,no,Block it from other networks with the Windows firewall.
+52869,UPnP,Router UPnP service (port 52869),A router service that botnets have used to take over routers.,High,yes,Update the router firmware and turn off UPnP.
+61616,ActiveMQ,ActiveMQ message broker,Message broker. Older versions let anyone run commands.,Medium,yes,Update it and block outside access.
+62078,iPhone,iPhone sync,Used by Apple phones and tablets. Normal.,Low,no,No action needed.

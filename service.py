@@ -1,0 +1,446 @@
+"""The monitor without a window: pings, scans, incidents, email alerts, the web page and its commands.
+
+The desktop window (gui.py) and the server mode (python app.py --headless) both use one Service.
+Everything that happens is handed to the listeners on the caller's thread when pump() runs:
+    fn(kind, *data)   kind is one of
+    "rows"        [names]          devices whose row changed (status, incidents, scan)
+    "devices"                      the device list itself changed
+    "incidents"                    the incident list changed
+    "moves"                        the list of devices waiting for a move confirmation changed
+    "scan"        name             a scan of this device started or finished
+    "alert"       text, seconds, error
+    "new"         [(event, row)]   incidents just opened or resolved (for the tray message)
+    "status"      name, ip, before, after     a device's ping status changed
+"""
+import csv, ipaddress, os, platform, queue, subprocess, sys, threading, time
+
+import csv_safe, discovery, events, mailer, monitor, scanflow, scanner, scheduler, settings, shared
+from worker import MonitorWorker
+
+try:
+    import web
+except Exception as _err:           # the monitor still works without the web page
+    web = None
+    shared.WEB["error"] = f"The web page is not available: {_err}"
+
+QUICK, DEEP = scanner.QUICK, scanner.DEEP
+INTEGRITY_EVERY = 3600          # seconds between automatic checks of the tamper-evident log
+INTEGRITY_TYPE = "Log integrity problem"
+CONSENT_FILE = os.path.join(monitor.BASE_DIR, "scan_consent.txt")
+CONSENT_TEXT = ("Only scan devices and networks you own or have written permission to test.\n\n"
+                f"Once you agree, the app also runs a quick scan of each device every {scheduler.QUICK_EVERY // 60} minutes.")
+
+
+def plural(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def open_path(path):
+    """Opens a folder or web address with the computer's own program (Explorer, the browser, xdg-open)."""
+    try:
+        if platform.system() == "Windows":
+            os.startfile(path)
+        elif platform.system() == "Darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
+def load_devices():
+    """(devices, problem). Creates an empty devices.csv when it is missing."""
+    if not os.path.exists(monitor.CSV_FILE):
+        write_devices([])
+        return [], "devices.csv was missing, so a new empty one was created."
+    try:
+        devices = monitor.load_devices(monitor.CSV_FILE)
+    except Exception:
+        return [], "Could not read devices.csv. Fix it, or add the devices again with Edit devices."
+    if len(devices) > shared.MAX_DEVICES:
+        return devices[:shared.MAX_DEVICES], (f"devices.csv has more than {shared.MAX_DEVICES} devices. "
+                                              f"Only the first {shared.MAX_DEVICES} are used.")
+    return devices, None
+
+
+def write_devices(devices):
+    with open(monitor.CSV_FILE, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["device_name", "ip_address"])
+        writer.writerows([csv_safe.csv_safe(n), csv_safe.csv_safe(ip)] for n, ip in devices)
+
+
+class Service:
+    def __init__(self, cfg=None):
+        self.cfg = cfg or settings.load()
+        self.events = queue.Queue()
+        self.changes = queue.Queue()            # (event, incident) from any thread, via monitor.LISTENERS
+        self.listeners = []
+        self.stopping = threading.Event()
+        self.snaps, self.reports, self.open_map, self.busy = {}, [], {}, {}
+        self.deep_running = set()
+        self.paused = self.checking = False
+        self.last_round = self.deadline = None
+        self.worker = self.scans = None
+        self.web_url = ""
+        self.devices, self.load_problem = load_devices()
+        with shared.LOCK:
+            shared.STATE["devices"] = list(self.devices)
+            names = {n for n, _ in self.devices}
+            shared.STATE["scans"] = {n: r for n, r in scanflow.load_latest_all().items() if n in names}
+        self.mailer = mailer.Mailer(lambda: self.cfg, lambda text: self.events.put(("alert", text)), self.stopping)
+
+    # ---- start and stop
+    def start(self, with_web=True):
+        monitor.LISTENERS.append(self._on_incident)
+        events.audit("APP_STARTED", "engine", "engine", version="4")
+        if with_web:
+            self.start_web()
+        if events.JOURNAL is not None:
+            threading.Thread(target=self._integrity_loop, daemon=True, name="integrity").start()
+        self.worker = MonitorWorker(self.devices, self.events)
+        self.worker.start()
+        self.scans = scheduler.ScanScheduler(on_result=lambda n, r: self.events.put(("scan_done", n, r)),
+                                             on_start=lambda n, k: self.events.put(("scan_start", n, k)),
+                                             allowed=self.has_consent)
+        self.scans.set_devices(self.devices)
+        self.scans.note_last_scans()
+        self.scans.start()
+        self.mailer.start()
+
+    def start_web(self):
+        if web is None:
+            return
+        web.start(self.cfg)
+        if shared.WEB["port"]:
+            host = "localhost" if self.cfg.get("web_bind") == "local" else discovery.local_ip()
+            self.web_url = shared.web_url(host)
+
+    def stop(self):
+        if not self.stopping.is_set():
+            events.audit("APP_STOPPED", "engine", "engine")
+        self.stopping.set()
+        if self._on_incident in monitor.LISTENERS:
+            monitor.LISTENERS.remove(self._on_incident)
+        if self.scans:
+            self.scans.stop()
+        if self.worker:
+            self.worker.stop()
+            self.worker.join(timeout=3)
+        server = shared.WEB.pop("server", None)          # cheroot's worker threads would keep the program alive
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:
+                pass
+
+    def _emit(self, kind, *data):
+        for fn in list(self.listeners):
+            fn(kind, *data)
+
+    def _alert(self, text, seconds=12, error=True):
+        self._emit("alert", text, seconds, error)
+
+    # ---- settings
+    def save_settings(self, cfg, who=None):
+        """Raises OSError when settings.json cannot be written."""
+        changed = {k: ("(hidden)" if k == "smtp_password" else v) for k, v in cfg.items() if self.cfg.get(k) != v}
+        self.cfg = dict(cfg)
+        settings.save(self.cfg)
+        if changed:
+            events.audit("SETTINGS_CHANGED", who or events.desktop_actor(), "desktop", changed=changed)
+
+    # ---- the tamper-evident log (security task NM-SEC-04)
+    def check_integrity(self):
+        """Checks the journal and the incident files. Opens a High incident when something was changed.
+        Returns the problems ([] = fine)."""
+        with monitor.FILE_LOCK:                        # no incident is written while the files are compared
+            problems = events.run_check(monitor.get_all_incidents, monitor.now())
+        if problems:
+            monitor.create_incident("Network Monitor", "127.0.0.1", monitor.now(),
+                                    f"{len(problems)} problem(s) in the incident files or the log. First: {problems[0]}",
+                                    INTEGRITY_TYPE, "High", found_by="Check")
+        self.events.put(("integrity",))
+        return problems
+
+    def accept_integrity(self, problems, who=None):
+        """An admin checked the differences and accepts the incident files as they are now."""
+        actor = who or events.desktop_actor()
+        with monitor.FILE_LOCK:
+            events.accept_current(monitor.get_all_incidents, actor, problems)
+        monitor.resolve_incident("Network Monitor", monitor.now(), f"Accepted as correct by {actor}.", INTEGRITY_TYPE)
+        return self.check_integrity()
+
+    def _integrity_loop(self):
+        if self.stopping.wait(5):                      # let the window open first
+            return
+        while True:
+            try:
+                self.check_integrity()
+            except Exception as e:                     # a broken check must never stop the monitor
+                self.events.put(("alert", f"The log integrity check failed: {e}"))
+            if self.stopping.wait(INTEGRITY_EVERY):
+                return
+
+    # ---- the events from the worker, the scanner, the web page and the incident file
+    def _on_incident(self, event, row):            # any thread
+        self.changes.put((event, row))
+        self.mailer.incident(event, row)
+
+    def pump(self, limit=500):
+        """Handles what happened since the last call. Call it often (the window does it every 120 ms)."""
+        try:
+            for _ in range(limit):
+                self._handle(self.events.get_nowait())
+        except queue.Empty:
+            pass
+        self._web_commands()
+        new = []
+        try:
+            while True:
+                new.append(self.changes.get_nowait())
+        except queue.Empty:
+            pass
+        if new:
+            self._emit("new", new)
+
+    def _handle(self, ev):
+        kind = ev[0]
+        if kind == "devices":
+            changed = []
+            with shared.LOCK:
+                for snap in ev[1]:
+                    old = self.snaps.get(snap["name"])
+                    self.snaps[snap["name"]] = snap
+                    shared.STATE["snaps"][snap["name"]] = snap
+                    changed.append(snap["name"])
+                    before = old["status"] if old and old.get("ip") == snap["ip"] else "not_checked"
+                    if snap["status"] != before and snap["status"] != "not_checked":
+                        self._emit("status", snap["name"], snap["ip"], before, snap["status"])
+            self._emit("rows", changed)
+        elif kind == "incidents":
+            self.reports = ev[1]
+            with shared.LOCK:
+                shared.STATE["reports"] = ev[1]
+            self.open_map = {}
+            for r in self.reports:
+                if r["status"] == "Open":
+                    self.open_map.setdefault(r["device_name"], []).append(r)
+            self._emit("incidents")
+            self._emit("rows", [n for n, _ in self.devices])
+        elif kind == "checking":
+            self.checking = True
+        elif kind == "round":
+            self.checking = False
+            self.last_round = ev[2]
+        elif kind == "next":
+            self.deadline = ev[1]
+        elif kind == "alert":
+            self._alert(ev[1])
+        elif kind == "scan_start":
+            self.busy[ev[1]] = ev[2]
+            with shared.LOCK:
+                shared.STATE["busy"][ev[1]] = ev[2]
+            self._emit("rows", [ev[1]])
+            self._emit("scan", ev[1])
+        elif kind == "scan_done":
+            self._scan_done(ev[1], ev[2])
+        elif kind == "moved":
+            self._moved(*ev[1:])
+        elif kind == "integrity":
+            self._emit("integrity")
+
+    def _scan_done(self, name, result):
+        self.busy.pop(name, None)
+        with shared.LOCK:
+            shared.STATE["busy"].pop(name, None)
+        if result.get("error"):
+            self._alert(result["error"])
+        elif result.get("problem"):
+            self._alert(f"{name}: {result['problem']}")
+        if "Device changed (MAC)" in result.get("opened", []):
+            self._alert(f"{name}: a different device now answers at {result['ip']} (its MAC address changed). "
+                        "See the incident list.", 30)
+        if self.worker:
+            self.worker.send("refresh")
+        self._emit("rows", [name])
+        self._emit("scan", name)
+        if result.get("scan_type") == DEEP and name in self.deep_running:
+            self.deep_running.discard(name)
+            if not self.deep_running:
+                self._alert("Deep scan finished. Choose Scan results to see what was found.", 12, error=False)
+            else:
+                self._alert(f"Deep scan: {name} done, {plural(len(self.deep_running), 'device')} to go.", 8, error=False)
+
+    def _web_commands(self):
+        try:
+            while True:
+                cmd = shared.WEB_COMMANDS.get_nowait()
+                if cmd[0] == "devices":
+                    self.save_devices(cmd[1], who=f"web:{cmd[2]}" if len(cmd) > 2 else "web")
+                elif cmd[0] == "move":
+                    _, name, new_ip, confirm, who = cmd
+                    self.answer_move(confirm, name, new_ip, who=f"web:{who}")
+        except queue.Empty:
+            pass
+
+    # ---- controls
+    def set_paused(self, paused, who=None):
+        if paused != self.paused:
+            events.audit("MONITORING_PAUSED" if paused else "MONITORING_RESUMED", who or events.desktop_actor(), "desktop")
+        self.paused = paused
+        if self.worker:
+            self.worker.send("pause" if paused else "resume")
+        if self.scans:
+            self.scans.pause(paused)
+
+    def check_now(self):
+        if self.worker:
+            self.worker.send("check_now")
+
+    def save_devices(self, devices, who=None):
+        """Saves a new device list. Returns a problem as text, or None."""
+        old = dict(self.devices)
+        try:
+            write_devices(devices)
+        except PermissionError:
+            return "devices.csv is open in another program. Close it and save again."
+        new = dict(devices)
+        events.audit("DEVICES_SAVED", who or events.desktop_actor(), "web" if (who or "").startswith("web") else "desktop",
+                     added=sorted(set(new) - set(old)), removed=sorted(set(old) - set(new)),
+                     changed={n: f"{old[n]} -> {ip}" for n, ip in new.items() if n in old and old[n] != ip})
+        changed = [n for n, ip in devices if old.get(n) != ip]
+        self.devices = list(devices)
+        self.snaps = {n: s for n, s in self.snaps.items() if n in new and s["ip"] == new[n]}
+        with shared.LOCK:
+            shared.STATE["devices"] = list(devices)
+            shared.STATE["snaps"] = dict(self.snaps)
+            scans = {}
+            for n, entry in shared.STATE["scans"].items():
+                if n in new and entry:
+                    kept = {k: (r if r and r["ip"] == new[n] else None) for k, r in entry.items()}
+                    if any(kept.values()):
+                        scans[n] = kept
+            shared.STATE["scans"] = scans
+            for n in list(shared.STATE["moves"]):
+                if n not in new or shared.STATE["moves"][n]["old_ip"] != new[n]:
+                    shared.STATE["moves"].pop(n)
+        if self.worker:
+            self.worker.send("devices", list(devices))
+        if self.scans:
+            self.scans.set_devices(devices, scan_now=changed)
+        self._emit("devices")
+        self._emit("moves")
+        extra = " New devices get a quick scan straight away." if changed and self.has_consent() else ""
+        self._alert(f"Saved {plural(len(devices), 'device')}. Checking them now.{extra}", 6, error=False)
+        return None
+
+    # ---- scanning
+    def has_consent(self):
+        return os.path.exists(CONSENT_FILE)
+
+    def give_consent(self, how="the desktop window"):
+        events.audit("SCAN_CONSENT_ACCEPTED", events.desktop_actor(), "desktop", how=how)
+        try:
+            with open(CONSENT_FILE, "w", encoding="utf-8") as f:
+                f.write(f"Scanning confirmed on {monitor.now()} ({how})")
+        except OSError:
+            pass
+
+    def deep_scan(self, names):
+        """Deep scans these devices (scanning must be allowed first). Returns how many started or were queued."""
+        if not names or not self.has_consent() or not self.scans:
+            return 0
+        started = self.scans.deep(names)
+        events.audit("DEEP_SCAN_STARTED", events.desktop_actor(), "desktop", targets=list(names))
+        self.deep_running |= set(names)
+        if started:
+            self._alert(f"Deep scan started for {plural(started, 'device')}. Each result shows as soon as that device "
+                        f"is done. A deep scan can take a few minutes per device.", 12, error=False)
+        else:
+            self._alert("Those devices are already being deep scanned.", 6, error=False)
+        return started
+
+    def accept_baseline(self, name, kind):
+        try:
+            ok = scanflow.accept_baseline(name, kind)
+        except (PermissionError, OSError):
+            self._alert("Could not save. Close incident_reports.csv in Excel and try again.")
+            return False
+        if ok:
+            events.audit("ACCEPT_AS_NORMAL", events.desktop_actor(), "desktop", target=name, scan=kind)
+            if self.worker:
+                self.worker.send("refresh")
+            self._alert(f"{name}: the latest {kind.lower()} scan is now treated as normal.", 6, error=False)
+        return ok
+
+    # ---- a device found at a new address
+    def pending_moves(self):
+        with shared.LOCK:
+            return dict(shared.STATE["moves"])
+
+    def _moved(self, name, old_ip, new_ip, mac):
+        if dict(self.devices).get(name) != old_ip:
+            return
+        with shared.LOCK:
+            shared.STATE["moves"][name] = {"old_ip": old_ip, "new_ip": new_ip, "mac": mac, "found_at": monitor.now()}
+        self._emit("moves")
+        self._alert(f"{name} may have moved to {new_ip}. Please confirm.", 20)
+        self.mailer.notify(f"MOVED?  {name} stopped answering at {old_ip}, but the same network card (MAC {mac}) "
+                           f"now answers at {new_ip}. Confirm or refuse it in the app or on the web page.")
+
+    def answer_move(self, confirm, name, new_ip, who=None):
+        who = who or events.desktop_actor()
+        with shared.LOCK:
+            pending = shared.STATE["moves"].get(name)
+            if not pending or pending["new_ip"] != new_ip:
+                return
+            shared.STATE["moves"].pop(name)
+        events.audit("MOVE_CONFIRMED" if confirm else "MOVE_REJECTED", who, "web" if who.startswith("web") else "desktop",
+                     target=name, old_ip=pending["old_ip"], new_ip=new_ip, mac=pending["mac"])
+        if not confirm:
+            monitor.log_text(f"{monitor.now()} | {name:<10} | {pending['old_ip']:<15} | kept the old address "
+                             f"(not moved to {new_ip}, decided by {who})")
+            self._alert(f"{name} keeps its old address {pending['old_ip']}.", 6, error=False)
+            self._emit("moves")
+            return
+        if any(ip == new_ip and n != name for n, ip in self.devices):
+            self._alert(f"{new_ip} is already used by another device in the list. Nothing was changed.", 12)
+            self._emit("moves")
+            return
+        devices = [(n, new_ip if n == name else ip) for n, ip in self.devices]
+        try:
+            write_devices(devices)
+        except PermissionError:
+            with shared.LOCK:
+                shared.STATE["moves"][name] = pending
+            self._alert("devices.csv is open in another program. Close it and try again.")
+            return
+        self.devices = devices
+        with shared.LOCK:
+            shared.STATE["devices"] = list(devices)
+            for r in (shared.STATE["scans"].get(name) or {}).values():
+                if r:
+                    r["ip"] = new_ip                  # same MAC, same device: keep its scans and baselines
+        if name in self.snaps:
+            self.snaps[name] = dict(self.snaps[name], ip=new_ip)
+        if self.worker:
+            self.worker.send("move", name, new_ip)
+        if self.scans:
+            self.scans.set_devices(devices, scan_now=[name])
+        self._emit("devices")
+        self._emit("moves")
+        self._alert(f"{name} now uses {new_ip} (confirmed by {who}).", 8, error=False)
+
+    # ---- export
+    def export_csv(self, path):
+        """Writes all incidents (archived ones too) to path. Returns how many. Raises OSError."""
+        rows = monitor.get_all_incidents()
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=monitor.FIELDS)
+            writer.writeheader()
+            for r in rows:          # a leading = + - @ (or tab) would run as a formula in Excel
+                writer.writerow({k: csv_safe.csv_safe(v) for k, v in r.items()})
+        events.audit("EXPORT_CSV", events.desktop_actor(), "desktop", rows=len(rows), file=os.path.basename(path))
+        return len(rows)

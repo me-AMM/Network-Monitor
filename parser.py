@@ -1,0 +1,95 @@
+"""Turns nmap XML into the agreed scan dictionary."""
+import xml.etree.ElementTree as ET
+from datetime import datetime
+
+
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def empty_scan(ip="", status="ok", error=""):
+    return {"ip": ip, "scanned_at": now(), "status": status, "error": error, "os_guess": "", "vendor": "",
+            "mac": "", "hostname": "", "note": "", "ports": [], "scan_type": "", "scanned_ports": ""}
+
+
+def port_set(spec):
+    """'1,3-5,80' (nmap's list of the ports it tried) -> {1, 3, 4, 5, 80}. Empty text -> None (not known)."""
+    if not spec:
+        return None
+    out = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if a.isdigit() and b.isdigit():
+                out.update(range(int(a), int(b) + 1))
+        elif part.isdigit():
+            out.add(int(part))
+    return out or None
+
+
+def parse_xml(path):
+    scan = empty_scan()
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        scan.update(status="error", error="The scan result could not be read.")
+        return scan
+    args = (root.get("args") or "").split()
+    scan["ip"] = args[-1] if args else ""
+    info = [s.get("services") or "" for s in root.findall("scaninfo") if (s.get("protocol") or "tcp") == "tcp"]
+    scan["scanned_ports"] = ",".join(i for i in info if i)
+    host = root.find("host")
+    state = host.find("status") if host is not None else None
+    if host is None or (state is not None and state.get("state") != "up"):
+        scan.update(status="host_down", error="The device did not answer the scan. It may be switched off or blocking scans.")
+        return scan
+    for a in host.findall("address"):
+        if a.get("addrtype") == "ipv4":
+            scan["ip"] = a.get("addr") or scan["ip"]
+        elif a.get("addrtype") == "mac":
+            scan["mac"], scan["vendor"] = a.get("addr") or "", a.get("vendor") or ""
+    name = host.find("hostnames/hostname")
+    scan["hostname"] = (name.get("name") if name is not None else "") or ""
+    for p in host.findall("ports/port"):
+        st = p.find("state")
+        if st is None or st.get("state") != "open":
+            continue
+        svc = p.find("service")
+        get = (lambda k: (svc.get(k) or "") if svc is not None else "")
+        scan["ports"].append({"port": int(p.get("portid", 0)), "protocol": p.get("protocol") or "tcp",
+                              "service": get("name"), "product": get("product"), "version": get("version")})
+    best, best_acc = "", -1
+    for m in host.findall("os/osmatch"):
+        try:
+            acc = int(m.get("accuracy") or 0)
+        except ValueError:
+            acc = 0
+        if acc > best_acc:
+            best, best_acc = m.get("name") or "", acc
+    scan["os_guess"] = best
+    return scan
+
+
+def parse_discovery(path):
+    """Result of `nmap -sn`: a list of {ip, mac, vendor, hostname}."""
+    out = []
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        return out
+    for host in root.findall("host"):
+        st = host.find("status")
+        if st is not None and st.get("state") != "up":
+            continue
+        d = {"ip": "", "mac": "", "vendor": "", "hostname": ""}
+        for a in host.findall("address"):
+            if a.get("addrtype") == "ipv4":
+                d["ip"] = a.get("addr") or ""
+            elif a.get("addrtype") == "mac":
+                d["mac"], d["vendor"] = a.get("addr") or "", a.get("vendor") or ""
+        n = host.find("hostnames/hostname")
+        d["hostname"] = (n.get("name") if n is not None else "") or ""
+        if d["ip"]:
+            out.append(d)
+    return out

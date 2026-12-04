@@ -1,0 +1,47 @@
+keyword,device_type,note
+hikvision,Likely IP camera,Hikvision makes cameras and recorders.
+dahua,Likely IP camera,Dahua makes cameras and recorders.
+axis communications,Likely IP camera,Axis makes network cameras.
+reolink,Likely IP camera,Reolink makes cameras.
+amcrest,Likely IP camera,Amcrest makes cameras.
+rtsp,Likely IP camera,Streams video.
+fortinet,Likely firewall,Fortinet makes firewalls.
+palo alto,Likely firewall,Palo Alto makes firewalls.
+mikrotik,Likely router,MikroTik makes routers.
+routeros,Likely router,RouterOS runs on MikroTik routers.
+winbox,Likely router,Winbox manages MikroTik routers.
+ubiquiti,Likely network device,Ubiquiti makes access points and routers.
+cisco,Likely network device (router or switch),Cisco makes network equipment.
+juniper,Likely network device (router or switch),Juniper makes network equipment.
+tp-link,Likely router or access point,TP-Link makes routers.
+tplink,Likely router or access point,TP-Link makes routers.
+netgear,Likely router or access point,Netgear makes routers.
+d-link,Likely router or access point,D-Link makes routers.
+zyxel,Likely router or access point,Zyxel makes routers.
+asustek,Likely router or access point,ASUS makes routers and PCs.
+synology,Likely network storage (NAS),Synology makes NAS devices.
+qnap,Likely network storage (NAS),QNAP makes NAS devices.
+jetdirect,Likely printer,Printer service.
+ipp,Likely printer,Printing service.
+lpd,Likely printer,Printing service.
+canon,Likely printer,Canon makes printers.
+epson,Likely printer,Epson makes printers.
+brother,Likely printer,Brother makes printers.
+xerox,Likely printer,Xerox makes printers.
+ricoh,Likely printer,Ricoh makes printers.
+kyocera,Likely printer,Kyocera makes printers.
+lexmark,Likely printer,Lexmark makes printers.
+raspberry,Likely Raspberry Pi,Small single-board computer.
+espressif,Likely smart home (IoT) device,Espressif chips are used in smart devices.
+tuya,Likely smart home (IoT) device,Tuya makes smart devices.
+sonos,Likely media device,Sonos makes speakers.
+roku,Likely media device,Roku makes TV boxes.
+chromecast,Likely media device,Google media device.
+vmware,Likely virtual machine,VMware virtual hardware.
+android,Likely Android device,"Phone, tablet or TV box."
+iphone,Likely Apple phone or tablet,Apple device.
+apple,"Likely Apple device (phone, tablet or Mac)",Apple device.
+microsoft-ds,Likely Windows computer,Uses Windows file sharing.
+ms-wbt-server,Likely Windows computer,Uses Windows remote desktop.
+windows,Likely Windows computer,Windows operating system.
+linux,Likely Linux device or server,Linux operating system.

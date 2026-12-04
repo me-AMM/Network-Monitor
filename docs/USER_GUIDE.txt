@@ -1,0 +1,203 @@
+NETWORK MONITOR (version 4)
+Runs on Windows and on Linux (Ubuntu, Kali, Debian), with a window or without one (server).
+
+SETUP ON WINDOWS (once)
+1. Double-click build.bat and say Yes to the Administrator question.
+   It installs Python (if missing), the Python packages and nmap, opens the web page port (1717)
+   for your own network only, and puts a "Network Monitor" shortcut on the desktop.
+2. Start the app with that shortcut (it runs as Administrator so operating-system detection works).
+3. Optional: double-click build_exe.bat to make NetworkMonitor.exe: one file with the app icon that you start
+   with a double-click (it asks for Administrator rights, like start.bat). It also puts a "Network Monitor"
+   shortcut with the icon on the desktop. Keep NetworkMonitor.exe in this folder: your devices, incidents,
+   settings, rules.csv and the logs stay next to it. nmap is not inside the .exe (build.bat installs it).
+   After changing the code, run build_exe.bat again (quit the app first).
+   Windows may warn about a new program from an unknown publisher (the .exe is not signed): choose
+   More info > Run anyway.
+4. Optional: double-click autostart.bat to start the app hidden in the tray every time you log in
+   (it uses NetworkMonitor.exe when it exists; autostart.bat off  turns it off again).
+
+SETUP ON LINUX (once)
+Open a terminal in this folder and run, as your normal user (it asks for your password when it needs sudo):
+    chmod +x install.sh run.sh launch-gui.sh
+    ./install.sh                 desktop: the window, the tray icon and "Network Monitor" in the applications menu
+    ./install.sh --server        a server without a screen: web page only
+Extra options (they can be combined):
+    --setcap      let nmap scan fully without root. The app then runs as your own user: no password at start,
+                  and the tray icon works. Note: every user of this computer can then run nmap with raw-network
+                  rights, so only use it on a computer that only you use. Undo with  ./install.sh --unsetcap
+    --service     run the monitor in the background as a system service that starts with the computer
+                  (no window; see it with  systemctl status netmon  and  journalctl -u netmon -f)
+    --autostart   desktop: start the app hidden in the tray when you log in (use it together with --setcap)
+    --firewall    when the ufw firewall is on, open the web page ports for your own networks
+Start it:
+    the "Network Monitor" launcher (asks for the admin password unless you used --setcap), or
+    sudo ./run.sh                window          sudo ./run.sh --tray        hidden in the tray
+    sudo ./run.sh --headless     no window (this is also what happens when there is no screen)
+On a server the first start needs two things you would otherwise do in the window:
+    sudo ./run.sh --set-password admin           the web page admin password (also: viewer)
+    sudo ./run.sh --headless --allow-scans       the one-time permission to scan (only devices you own or may test)
+Then add the devices on the web page (Edit devices). Deep scans and baselines are started from the window.
+Notes for Linux:
+- Start it with sudo (or use --setcap) so nmap can see MAC addresses and the operating system.
+- GNOME shows tray icons only with the AppIndicator extension (sudo apt install gnome-shell-extension-appindicator).
+  KDE, XFCE, Cinnamon and MATE show them. A program started with sudo often cannot reach the tray; --setcap fixes that.
+- If you start it with sudo, its files belong to root. Keep using sudo, or run  sudo chown -R $USER .  first.
+
+UPGRADING FROM VERSION 1
+- Close the old app. Copy these from the old folder into this one (the ones that exist):
+  devices.csv, incident_reports.csv, scan_consent.txt, users.json, secret.key, admin_actions.log, scans\
+- Start the app. Old incidents get the new "Found by" column, old scans count as Deep scans and their
+  baselines become the Deep baselines. Today's old log files move to logs\ by themselves.
+- If you changed rules.csv in version 1, use Rules > Upload rules with your old file after the first start.
+
+FIRST RUN
+- With no devices yet, the app offers "Find devices": tick the devices you want to monitor.
+- The app asks once for permission to scan. Only say Yes for devices and networks you own or have
+  written permission to test. Until you say Yes, no scans run.
+- Open https://localhost:1717 on the same PC and set the web admin password.
+- Other PCs on your network open https://<this-pc-ip>:1717 (the address is shown at the bottom of the window).
+  Admin password: Passwords page. Create a "viewer" password there for read-only users.
+- The browser warns once ("connection is not private") because the app makes its own certificate. Open the
+  certificate details in the browser and compare its SHA-256 fingerprint with Settings > Web page (server:
+  python app.py --show-fingerprint). Continue only if they match.
+
+WHAT THE APP DOES BY ITSELF
+- Pings every device every 30 seconds. When a device that answered stops answering, one incident opens.
+  It closes when the device answers again.
+- Quick scan: every device gets a quick scan when it is added, and then every 30 minutes. Each device has
+  its own time slot, so with 30 devices about one device is scanned per minute, not all at once.
+  A quick scan looks at the 200 most common ports and takes from a few seconds up to about a minute per device.
+- Deep scan: only when you ask for it (see the Deep scan button). It looks at the 1,000 most common ports and
+  the operating system, and takes a few minutes per device.
+- Pause stops the pings and the automatic quick scans until you press Resume.
+
+RUNNING IN THE BACKGROUND (TRAY)
+- While the app runs, an icon sits in the tray next to the clock: blue when there is no open incident, red
+  while there is one. Its menu: Open window, Open web page, Pause / Resume, Quit.
+- Closing the window keeps the monitor running in the tray (Settings > Running in the background).
+  Choose Quit in the tray menu to stop it. On Linux this is off at first, because a hidden window with no
+  visible tray icon could not be brought back; switch it on in Settings once you can see the icon.
+- While the window is hidden, a short message next to the icon tells you about every new incident.
+
+EMAIL ALERTS
+- Settings > Email alerts: tick "Send email alerts" and fill in the mail server, port and security (STARTTLS for
+  port 587, SSL for port 465), user name, password, From and "Send to" (several addresses with commas).
+  "Send test email" checks the settings before you save. Gmail and Outlook need an app password.
+- An email is sent for every new incident and for a device that seems to have moved. Incidents that happen
+  within about 20 seconds of each other are sent as ONE email. "Also send an email when an incident is
+  resolved" adds the recoveries.
+- If an email cannot be sent, the app tries once more after 30 seconds and then shows the reason.
+- On a server without a window, put the same values in settings.json (stop the monitor first):
+      "email_enabled": true, "smtp_host": "smtp.gmail.com", "smtp_port": 587, "smtp_security": "starttls",
+      "smtp_user": "me@gmail.com", "smtp_password": "", "mail_from": "", "mail_to": "me@gmail.com, team@example.com"
+  and test it with:  ./run.sh --test-email   (Windows: python app.py --test-email)
+  To keep the password out of the file, leave smtp_password empty and set the NETMON_SMTP_PASSWORD environment
+  variable (for the Linux service: the Environment= line in /etc/systemd/system/netmon.service).
+- settings.json holds the mail password. On Linux only its owner can read it.
+
+SECURITY (version 4)
+- One copy only: starting the app while it already runs shows "Network Monitor is already running" and stops
+  (server mode: exit code 3). The web page uses one port (Settings > Web page, 1717 by default). If that port is
+  busy the web page stays off and the app says so (server mode: exit code 4); it never moves to another port.
+- HTTPS: the web page is encrypted with a certificate the app makes on first start (web_cert.pem, web_key.pem;
+  never share web_key.pem). "Make new certificate" in Settings after the PC gets a new IP address.
+  Admin pages and admin sign-in need HTTPS, except on this PC itself (localhost). With HTTPS turned off, other
+  PCs get the viewer pages only. Admins are signed out after 15 minutes without a click; every session ends
+  after 8 hours, and all sessions of a user end when that user's password changes.
+- Spreadsheet formulas: every CSV file the app writes (incidents, archive, exports, logs, devices) turns a cell
+  that starts with = + - @ into plain text, so a device name or scan text can never run as a formula in Excel.
+- Tamper-evident log: every incident change and every admin action (logins, device edits, rules, Accept as
+  normal, settings, exports, pause) is written to journal\events.jsonl. Each line is chained to the one before
+  it with a secret key (kept in Windows Credential Manager / the Linux keyring). The log and the incident files
+  are checked at start and every hour; a change made outside the app opens a High "Log integrity problem"
+  incident. Alert emails carry a "Log anchor": keep them, and paste one into Settings > Tamper-evident log to
+  prove later that the log was not rewritten. This detects tampering; it cannot stop someone with full
+  control of the PC.
+
+WEB PAGE AND DASHBOARD
+- Other PCs on your network open https://<this-pc-ip>:1717 and sign in (viewer or admin).
+- Admins also get: Dashboard (incidents in the last 7 days compared with the 7 days before, a bar per day,
+  counts by problem type, severity and device), one dashboard per device (click a device name: 7 or 30 days,
+  time without a ping answer), Scan details, Incidents with Export CSV, Edit devices, Passwords, and the
+  question about a device that moved. The pages refresh every 10 seconds.
+
+THE MAIN WINDOW
+- The device table shows each device's status, last check, open incidents, scan risk and last scan
+  (Quick or Deep, and how long ago). Click the box in the first column to tick a device.
+  Double-click a device to see its scan results.
+- Find devices   looks for devices on this PC's network (a /24) and suggests which ones to monitor.
+- Deep scan      all devices, the ticked devices, or the one device you clicked.
+- Scan results   plain-English explanation per device, top findings first ("Show all findings" for the rest).
+                 A Deep scan result replaces the Quick one on screen; the switch shows the other one.
+                 "Accept as normal" saves that scan as the device's normal state (its baseline).
+- Rules          upload or restore the risky ports list (see RULES below).
+- Export CSV     saves all incidents, including archived ones, as a spreadsheet file.
+
+INCIDENTS FROM SCANS
+- Risky service open: a port from the rules list that is marked "opens_incident = yes" is open.
+- New open port / Software changed / Device changed (MAC): something differs from the device's normal state.
+- Each device keeps two normal states (baselines): one from its first Quick scan and one from its first Deep
+  scan. A scan is only compared with the baseline of the same type, so a Quick scan never reports a port as
+  new just because it looks at fewer ports than a Deep scan.
+- A Quick scan closes only incidents a Quick scan found, and only for ports it looks at. It never closes
+  anything a Deep scan found. A Deep scan can close any incident. "Accept as normal" also closes them.
+- The "Found by" column says whether ping, a Quick scan or a Deep scan found the problem.
+
+A DEVICE THAT MOVED TO A NEW ADDRESS
+- When a device whose network card (MAC address) is known stops answering, the app looks once on its
+  network for that MAC address. If it answers at a new IP address, a blue box asks you to confirm.
+  The address is never changed by itself, because a MAC address can be copied by another device.
+- Until you confirm, the device stays "No response" and its incident stays open.
+- Web admins can confirm it too, on the web page's Devices tab. Every answer is written to the logs.
+- This only works for devices on this PC's own network: MAC addresses are not visible through a router.
+
+RULES (known risky services and ports covered)
+- rules.csv (next to app.py) lists the known risky services and ports covered: about 196 ports.
+  Columns: port, service, title, meaning, risk, opens_incident, action.
+  risk is High, Medium, Low or Unverified. opens_incident is yes or no.
+  A port that is not in the list is shown as "Unverified". Unknown never means safe.
+- Upload rules (Rules button): choose a CSV file with the same columns.
+  - The same port replaces the existing row. New ports are added. Other rows stay.
+  - If any row is wrong, nothing is changed and the app shows "File requires revision" with the row and
+    column of every problem.
+  - After a successful upload the app shows how many rows were replaced and added, and where the backup is.
+  - The new rules are used from the next scan.
+- Backups: before every upload or restore the old rules.csv is copied to
+      backups\rules\rules_YYYY-MM-DD_HHMMSS.csv
+  The newest 20 copies are kept; older ones are deleted.
+- Restore previous rules (Rules button): choose a saved copy and press Restore selected. The current rules
+  are copied to the backups folder first, so a restore can be undone the same way.
+- Tip: open rules.csv in Excel, change it, and save it as "CSV UTF-8". Do not start a text with = + - or @.
+
+FILES AND LOGS
+- devices.csv            the devices (name, IP address)
+- incident_reports.csv   open and recent incidents (kept forever; the app keeps a copy in memory)
+- incident_archive.csv   resolved incidents older than 90 days are moved here once a day
+- monitor_log.txt        today's status log: only changes, plus a short summary every hour
+- monitor_log.csv        the same as a spreadsheet (event = change or hourly)
+- logs\                  older days of both logs; deleted after 14 days
+- scans\                 the latest Quick and Deep result and both baselines per device
+- backups\rules\         saved copies of rules.csv
+- admin_actions.log      what web admins did (short text list; the full audit trail is in journal\)
+- journal\events.jsonl   the tamper-evident log of incidents and admin actions (do not edit it)
+- web_cert.pem, web_key.pem   the HTTPS certificate and its private key (made on first start)
+- networkmonitor.lock    used to allow only one running copy (safe to ignore)
+- settings.json          tray, theme, email and web page settings
+- NetworkMonitor.exe     the program in one file (made by build_exe.bat); netmon.ico / netmon.png are its icon
+
+FILES YOU CAN EDIT
+- rules.csv          what each open port means, its risk and whether it opens an incident (or use Upload rules)
+- device_types.csv   keywords that decide the device type guess
+
+TESTS AND TOOLS
+- python selftest.py   checks the scan chain using the sample scans (no network needed)
+- python test_v2.py    checks the version 2 features and the dashboards (no network needed)
+- python test_extras.py  checks email alerts, the tray, settings, server mode and the Linux parts (no network needed)
+- python test_security.py  checks the version 4 security changes: one copy, one port, HTTPS, sessions, CSV formulas,
+                           the tamper-evident log (no network needed)
+  (on Linux use .venv/bin/python instead of python)
+- python benchmark.py  times quick scans of your own lab devices at 3, 6 and 10 at a time, so you can set
+                       MAX_PARALLEL in scanner.py (now 6)
+
+LIMITS: up to 50 devices. Only scan devices and networks you own or have written permission to test.
+The web page is meant for your own network only (HTTPS protects the traffic, but do not open it to the internet).

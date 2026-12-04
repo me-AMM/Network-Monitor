@@ -1,0 +1,188 @@
+"""Opens, keeps and closes scan incidents in incident_reports.csv (same file as the ping incidents).
+
+Each device has two baselines, one per scan type: the first Quick scan and the first Deep scan (or the one
+you accept as normal). A scan is only compared with the baseline of its own type, so a Quick scan never
+reports ports as "new" just because it looked at fewer ports than a Deep scan.
+
+Who may close what:
+- A Quick scan closes only incidents a Quick scan found, and only for ports the Quick scan looked at.
+- A Deep scan closes its own incidents, and also Quick incidents it can judge (it looks at every port the
+  Quick scan looks at).
+- "Accept as normal" closes the change incidents (new port, software, MAC) of that scan type.
+  Accepting a Deep scan also closes the Quick ones and starts a fresh Quick baseline.
+"""
+import json, os, re
+
+import monitor, parser
+
+PREFIXES = monitor.SCAN_PREFIXES
+CHANGE_PREFIXES = ("New open port", "Software changed", "Device changed")
+QUICK, DEEP = "Quick", "Deep"
+SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
+_PORT_KEY = re.compile(r"\(port (\d+)\)$")
+
+
+def _safe(name):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+
+
+def _baseline_path(name, kind=DEEP):
+    return os.path.join(SCAN_DIR, f"baseline_{_safe(name)}_{kind.lower()}.json")
+
+
+def _migrate(name):
+    """Version 1 kept one baseline from the thorough scan. It becomes the Deep baseline."""
+    old = os.path.join(SCAN_DIR, f"baseline_{_safe(name)}.json")
+    new = _baseline_path(name, DEEP)
+    if os.path.exists(old) and not os.path.exists(new):
+        try:
+            os.replace(old, new)
+        except OSError:
+            pass
+
+
+def load_baseline(name, kind=DEEP):
+    _migrate(name)
+    try:
+        with open(_baseline_path(name, kind), encoding="utf-8") as f:
+            base = json.load(f)
+        base.setdefault("scan_type", kind)
+        return base
+    except (OSError, ValueError):
+        return None
+
+
+def save_baseline(name, scan, kind=None):
+    os.makedirs(SCAN_DIR, exist_ok=True)
+    kind = kind or scan.get("scan_type") or DEEP
+    with open(_baseline_path(name, kind), "w", encoding="utf-8") as f:
+        json.dump(scan, f)
+
+
+def drop_baseline(name, kind):
+    try:
+        os.remove(_baseline_path(name, kind))
+    except OSError:
+        pass
+
+
+def _family(os_guess):
+    return (os_guess.split() or [""])[0].lower()
+
+
+def _covered(*scans):
+    """Ports every one of these scans looked at. None means not known (then nothing is filtered)."""
+    out = None
+    for s in scans:
+        ports = parser.port_set((s or {}).get("scanned_ports", ""))
+        if ports is not None:
+            out = ports if out is None else out & ports
+    return out
+
+
+def _wanted(scan, findings, base, limit=None):
+    """The incidents this scan says should be open, compared with `base` (a baseline of the same type).
+    limit = only look at these ports (None = all)."""
+    inside = (lambda n: True) if limit is None else (lambda n: n in limit)
+    want, risky = {}, set()
+    for f in findings:
+        if f["opens_incident"] and f["known"] and inside(f["port"]):
+            want[f"Risky service open (port {f['port']})"] = (f["risk"], f"{f['title']}: {f['meaning']}")
+            risky.add(f["port"])
+    if not base:
+        return want
+    both = _covered(scan, base)
+    seen_by_both = (lambda n: inside(n)) if both is None else (lambda n: n in both and inside(n))
+    old = {p["port"]: p for p in base.get("ports", [])}
+    for p in scan["ports"]:
+        n = p["port"]
+        if not seen_by_both(n):
+            continue
+        if n not in old:
+            if n not in risky:
+                want[f"New open port (port {n})"] = ("Medium", f"Port {n} ({p['service'] or 'unknown service'}) was not open in the first {scan.get('scan_type', '').lower() or 'saved'} scan of this device.")
+        else:
+            a = f"{old[n]['product']} {old[n]['version']}".strip()
+            b = f"{p['product']} {p['version']}".strip()
+            if a and b and a != b:
+                want[f"Software changed (port {n})"] = ("Medium", f"Software on port {n} changed from {a} to {b}.")
+    if _family(base.get("os_guess", "")) and _family(scan.get("os_guess", "")) and _family(base["os_guess"]) != _family(scan["os_guess"]):
+        want["Software changed (OS)"] = ("Medium", f"Operating system changed from {base['os_guess']} to {scan['os_guess']}.")
+    if base.get("mac") and scan.get("mac") and base["mac"].lower() != scan["mac"].lower():
+        want["Device changed (MAC)"] = ("Medium", "A different device now answers at this IP address (its MAC address changed).")
+    return want
+
+
+def _quick_may_close(key, covered):
+    """A Quick scan only judges ports it looked at (and the MAC). It never judges the operating system."""
+    if key.endswith("(MAC)"):
+        return True
+    m = _PORT_KEY.search(key)
+    if not m:
+        return False
+    return covered is None or int(m.group(1)) in covered
+
+
+def _open_scan_incidents(name):
+    return {r["incident_type"]: r for r in monitor.open_incidents(name) if r["incident_type"].startswith(PREFIXES)}
+
+
+def process_scan(name, scan, findings, opened=None):
+    """Applies the incident rules. Returns the ids of incidents opened or closed.
+    opened (a list) receives the types of the incidents this scan opened."""
+    if scan.get("status") != "ok":
+        return []                                   # a failed scan is a message, not an incident
+    kind = QUICK if scan.get("scan_type") == QUICK else DEEP
+    base = load_baseline(name, kind)
+    if base is None:
+        save_baseline(name, scan, kind)
+    want = _wanted(scan, findings, base)
+    changed = []
+    with monitor.FILE_LOCK:
+        open_now = _open_scan_incidents(name)
+        for key, (severity, details) in want.items():
+            if key not in open_now:
+                iid = monitor.create_incident(name, scan["ip"], monitor.now(), details, key, severity, found_by=kind)
+                if iid:
+                    changed.append(iid)
+                    if opened is not None:
+                        opened.append(key)
+
+        if kind == QUICK:
+            covered = _covered(scan)
+            close = [k for k, row in open_now.items()
+                     if row["found_by"] == QUICK and k not in want and _quick_may_close(k, covered)]
+        else:
+            qbase = load_baseline(name, QUICK)
+            quick_ports = _covered(qbase) if qbase else None
+            quick_view = _wanted(scan, findings, qbase, limit=quick_ports)
+            open_ports = {p["port"] for p in scan["ports"]}
+            close = []
+            for k, row in open_now.items():
+                if row["found_by"] == QUICK:
+                    if k.startswith("Software changed"):
+                        # versions from a Deep scan are worded differently from a Quick scan, so only a
+                        # closed port settles this one
+                        m = _PORT_KEY.search(k)
+                        if m and int(m.group(1)) not in open_ports:
+                            close.append(k)
+                    elif k not in quick_view:
+                        close.append(k)
+                elif k not in want:
+                    close.append(k)
+        for k in close:
+            monitor.resolve_incident(name, monitor.now(), None, k)
+            changed.append(open_now[k]["incident_id"])
+    return changed
+
+
+def accept_baseline(name, scan):
+    """The user says this scan is normal. Saves it as the baseline and closes the change incidents it explains."""
+    kind = QUICK if scan.get("scan_type") == QUICK else DEEP
+    save_baseline(name, scan, kind)
+    if kind == DEEP:
+        drop_baseline(name, QUICK)             # the next Quick scan becomes the new Quick baseline
+    with monitor.FILE_LOCK:
+        for key, row in _open_scan_incidents(name).items():
+            if key.startswith(CHANGE_PREFIXES) and (kind == DEEP or row["found_by"] == QUICK):
+                monitor.resolve_incident(name, monitor.now(), row["details"] + " Accepted as normal.", key)

@@ -1,0 +1,7 @@
+customtkinter
+flask
+cheroot
+cryptography
+keyring
+pystray
+pillow

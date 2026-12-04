@@ -1,0 +1,158 @@
+NETWORK MONITOR - CHANGES IN VERSION 4 (security and new logo)
+
+New logo
+- An eye watching the network (a monitor with a heartbeat line and four linked devices), blue and red.
+  SVG files in logo\ (full logo for light and dark backgrounds, app icon, alert icon, small icons) and PNG copies.
+- The app icon, tray icon, window logo and web page logo are drawn from the same design (tray.make_icon).
+  Blue tile normally, red tile with a "!" badge while an incident is open; 32 px and smaller show a simple eye.
+
+NM-SEC-01  Only one running copy, one fixed web port
+- A file lock (networkmonitor.lock) allows one running copy per program folder; it is released automatically if
+  the app crashes. A second start shows "already running" (server mode: exit code 3).
+- The web page uses exactly one port (Settings > Web page, default 1717). The old search through 1718-1727 is
+  gone. A busy port leaves the web page off with a clear message (server mode: exit code 4). On Windows the
+  port is bound with SO_EXCLUSIVEADDRUSE so no other program can share it.
+- build.bat and install.sh open only port 1717 in the firewall (was 1717-1727).
+
+NM-SEC-02  HTTPS for the web page
+- The web server is now cheroot (Waitress has no HTTPS). TLS 1.2 or newer, with a self-signed certificate made on
+  first start (EC P-256, PC name, localhost, 127.0.0.1 and the LAN address). Settings shows its SHA-256
+  fingerprint and can make a new one; server mode: --show-fingerprint and --new-certificate.
+- Admin pages and admin sign-in need HTTPS (or this PC itself). Over plain HTTP other PCs are viewer-only.
+- Cookies: Secure (with HTTPS), HttpOnly, SameSite=Strict. Admin sessions end after 15 minutes without a click
+  (the automatic 10-second refresh does not count); a password change ends all of that user's sessions.
+- Added Referrer-Policy: no-referrer. No HSTS on purpose (self-signed certificate).
+- Settings: HTTPS on/off, port, listen on all networks or this PC only.
+
+NM-SEC-03  Spreadsheet formulas in CSV files
+- One helper (csv_safe.py) for every CSV the app writes: incident file, archive, exports (window and web), status
+  log, devices.csv. A cell starting with = + - @ TAB or CR gets a leading apostrophe; the app removes it again
+  when it reads its own files, so the window and the web page show the original text.
+
+NM-SEC-04  Tamper-evident log and audit trail
+- journal\events.jsonl: append-only, one JSON line per event, each line HMAC-SHA256 chained to the one before.
+  The secret key is in Windows Credential Manager / the Linux keyring (a file only the program's user can read
+  on a server without a keyring).
+- Written: incident opened / resolved / accepted as normal / archived, and admin actions (app start and stop,
+  web logins, refused admin logins, logouts, session timeouts, password changes, device edits, move answers,
+  Accept as normal, rules upload / reject / restore, scan permission, deep scans, settings changes, exports,
+  pause / resume, certificate renewals, integrity checks). No passwords, cookies or keys are ever written.
+- At first start the existing incidents are imported. The chain and the incident files are checked at start and
+  every hour (and with "Check the log now"); a difference opens a High "Log integrity problem" incident.
+  "Accept the current files..." records an admin's decision after checking the differences.
+- Every alert email and the hourly summary carry the log anchor (#number + hash). "Check anchor" proves later
+  that the log was not cut or rewritten after that email.
+
+Other
+- Fixed: the program now stops the web server when it quits (its worker threads could keep it running).
+- Fixed: in the windowed .exe (no console) a dropped HTTPS connection, for example a browser refusing the
+  certificate, stopped the web page. The web server's log lines no longer need a console.
+- New test file test_security.py (33 checks on Windows, 34 on Linux). test_extras.py checks the new logo.
+- Built with Python 3.11.5 (E:\python\python.exe) and PyInstaller; NetworkMonitor.exe is version 4.0.0.
+
+NETWORK MONITOR - CHANGES IN VERSION 2
+
+Speed
+- The device cards are replaced by one device table, so the window has about 110 widgets in total instead of
+  about 10 per device. With 50 devices, one round of updates takes about 25 ms. Rows that did not change
+  are not redrawn.
+- The incident list is sent to the window only when an incident opens, closes or is archived.
+- Incidents are kept in memory. incident_reports.csv is still the source of truth: every change is written
+  straight away, and the file is read again only if someone changes it outside the app.
+- Scan results: one table of devices plus one text block per device. The top 8 findings are shown, and
+  "Show all findings" shows the rest (300 findings draw in about 30 ms).
+
+Scanning
+- New Quick scan: top 200 ports, light version check, no DNS, 1 retry, 90 s limit, no OS detection.
+- Quick scans run by themselves when a device is added and then every 30 minutes, each device in its own
+  time slot.
+- The Deep scan is the old thorough scan, now only on demand: all devices, ticked devices or one device.
+- Results show as soon as each device finishes, with the scan type and age. Up to 6 scans run at once
+  (scanner.MAX_PARALLEL; measure your lab with benchmark.py).
+- Each scan result records its type (Quick or Deep).
+
+Incidents and baselines
+- One baseline per scan type; a scan is compared only with a baseline of the same type.
+- New column "found_by" (Ping, Quick, Deep) in incident_reports.csv. Old files get it automatically.
+- A Quick scan never closes what a Deep scan found and only closes ports it looked at. A Deep scan can close
+  any incident it can judge. "Accept as normal" closes change incidents (Accept on a Deep scan also starts
+  a fresh Quick baseline).
+- A different MAC address at the same IP shows a message as well as the incident.
+- A device with a known MAC that stops answering: one sweep (nmap -sn plus the ARP table) of its /24. If the
+  MAC answers at a new IP, an admin must confirm on the desktop or the web page. Nothing changes until then.
+
+Logs
+- The status logs are written on changes only, plus a summary each hour.
+- A new log file every day. Older days move to logs\ and are deleted after 14 days.
+- Resolved incidents older than 90 days move to incident_archive.csv. Export CSV includes them.
+
+Rules
+- rules.csv grows from 64 to 196 known risky services and ports covered.
+- Upload rules: the same port replaces the existing row and new ports are added. A bad file is rejected as a
+  whole with the row and column of every problem. A dated backup is made first and the newest 20 are kept.
+- Restore previous rules from the dated backups.
+
+Web page
+- Shows the scan type and age, the problem type and "found by" for incidents, the older scan of the other
+  type, and the moved-device question for admins. CSV export includes archived incidents.
+- 10-second refresh and system theme are unchanged. Scans and baselines stay desktop-only.
+
+Other
+- The window fits small or scaled-up screens and opens maximised when the screen is short.
+- Fixed: in version 1, every "refresh" request from a finished scan also started an extra round of pings.
+- New files: scheduler.py, test_v2.py, benchmark.py, samples\quick_device.xml.
+- build.bat is unchanged. (The team features below add pystray and pillow for the tray icon; build.bat installs them.)
+
+Dashboards (web page, admin only)
+- New Dashboard tab: incidents in the last 7 days (today and the 6 days before), compared with the 7 days before that,
+  with open now, resolved this week, average recovery, a bar per day, counts by type, severity and device, and the
+  list of this week's incidents. "Risky service open (port 23)" and other ports count as one type.
+- One dashboard per device: click a device name on the Devices tab or in "By device". It shows status, last check,
+  scan risk, the same numbers for 7 or 30 days, time without a ping answer, and the incidents of that device.
+- Both pages refresh every 10 seconds. New file: dashboard.py (the numbers). Tests added to test_v2.py.
+
+Team features added (from the team's project_76 files, adapted to version 2)
+- Email alerts (mailer.py): an email for every new incident and for a device that seems to have moved, collected
+  for 20 seconds into one email, one retry, plain-English reasons when it fails. Optional emails for resolved
+  incidents. Settings window with "Send test email"; on a server settings.json and  app.py --test-email.
+  The password can come from the NETMON_SMTP_PASSWORD environment variable.
+- System tray (tray.py, needs pystray and pillow): blue icon, red while there is an open incident, menu with
+  Open window, Open web page, Pause / Resume and Quit. Closing the window keeps monitoring in the background.
+  A short message next to the icon for new incidents while the window is hidden. app.py --tray starts hidden.
+  autostart.bat (Windows) and install.sh --autostart (Linux) start it hidden in the tray at login.
+- Web dashboard (dashboard.py, from the team's v2 copy): Dashboard tab with the last 7 days, and one dashboard per
+  device for 7 or 30 days.
+- Linux: install.sh (desktop or --server, optional --setcap, --service, --autostart, --firewall), run.sh and
+  launch-gui.sh. MAC addresses come from "ip neigh", all network cards from "ip addr", root or setcap counts as
+  full scan rights (nmap --privileged), folders open with xdg-open.
+- Server mode without a window:  app.py --headless  (automatic when Linux has no screen). It pings, quick-scans,
+  serves the web page and handles the web page's device changes and move confirmations, and prints status
+  changes and incidents. app.py --allow-scans and app.py --set-password admin|viewer for servers.
+- Code split so the monitor runs with or without a window: worker.py (pings), service.py (everything that is
+  not the window), gui.py (the window), app.py (start options). settings.py keeps tray, theme and email settings.
+- New tests: test_extras.py (email, tray, settings, server mode, Linux parsing). All tests pass on Windows 11
+  and Ubuntu 24.04.
+- Not taken from the team's project: its own web page with an access key (version 2 keeps its web page with
+  admin and viewer passwords), the alarm sound and the nmap vulnerability scripts.
+
+Windows .exe and app icon
+- NetworkMonitor.exe: the whole app in one file, made by build_exe.bat (PyInstaller). It asks for Administrator
+  rights like start.bat, keeps its data next to itself, and copies rules.csv and device_types.csv there on the
+  first start so uploaded rules are kept. File details: Network Monitor 2.1.0, Project 76. About 22 MB.
+- App icon (netmon.ico with every Windows size, netmon.png for Linux). Shown on the .exe, the desktop shortcut,
+  the title bar of every window, the taskbar (its own taskbar button, also when started from Python) and the
+  tray, where it turns red with a "!" while an incident is open.
+- build.bat's shortcut and autostart.bat use the icon and the .exe when it exists.
+- The bottom bar of the window wraps long messages instead of letting them run into the web address.
+
+New logo
+- The heartbeat line looked like a heart monitor, so the logo is now a white card showing a small network (one
+  monitor node over three devices, one of them red: an incident) above an incident log whose newest entry is red.
+  It says "watches the network and records incidents" without reading the name.
+- Same colors as before: blue normally; red with a white "!" badge while an incident is open. At 24 px and
+  smaller (taskbar, tray) a simpler drawing with two devices and two thick log lines keeps it readable.
+- tray.make_icon draws it; netmon.ico (every size drawn at its own size) and netmon.png are made from it, and
+  NetworkMonitor.exe is rebuilt with it. Vector copies (SVG) are in the project's logo\final folder.
+- The logo is also next to the title in the window and on the web page, and the web page has it as the browser
+  tab icon (/favicon.ico and /logo.png, no login needed).
+- New tests for the logo, the icon file and the two web addresses.

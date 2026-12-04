@@ -1,0 +1,2 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sV -O --open -T4 -oX x.xml 192.168.1.99"><runstats><hosts up="0" down="1" total="1"/></runstats></nmaprun>

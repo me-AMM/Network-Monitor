@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sV -O --open -T4 -oX x.xml 192.168.1.10">
+<host><status state="up"/><address addr="192.168.1.10" addrtype="ipv4"/><address addr="AA:BB:CC:00:00:10" addrtype="mac" vendor="Dell"/>
+<hostnames><hostname name="web1" type="PTR"/></hostnames>
+<ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="8.9p1"/></port>
+<port protocol="tcp" portid="80"><state state="open"/><service name="http" product="nginx" version="1.24.0"/></port>
+<port protocol="tcp" portid="443"><state state="open"/><service name="https" product="nginx" version="1.24.0"/></port></ports>
+<os><osmatch name="Linux 5.4" accuracy="90"/><osmatch name="Linux 4.15" accuracy="85"/></os></host></nmaprun>
