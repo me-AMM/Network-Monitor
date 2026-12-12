@@ -1,5 +1,5 @@
 """python test_v2.py  - checks the version 2 features. No network, no nmap and no window needed.
-(test_extras.py checks email alerts, the tray, the service without a window and the Linux parts.)
+(test_extras.py checks email alerts, the tray, the service without a window and the Windows parts.)
 
 Covers: incident cache, archive, change-only logs and rotation, Quick/Deep baselines, the scan timetable,
 rules upload/restore, moved-device detection and the web page.
@@ -335,6 +335,7 @@ import web                                                          # noqa: E402
 web.USERS_FILE = os.path.join(tmp, "users.json")
 web.ACTION_LOG = os.path.join(tmp, "admin_actions.log")
 web.save_user("admin", "correct horse", "admin")
+web.app.config["LOGIN_CODE"] = False      # the admin's one-time sign-in code is checked in test_mailbox.py
 c = web.app.test_client()
 
 

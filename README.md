@@ -2,7 +2,7 @@
 
 # Network Monitor
 
-A cross-platform (Windows and Linux) network monitoring tool that pings your devices, scans them with **Nmap**, and opens an incident when something goes offline or looks risky. It checks open ports against a rules list of about 196 known risky services (informed by MITRE ATT&CK and CVE data), explains findings in plain English, and alerts the admin by email, tray notification, GUI, or web dashboard.
+A Windows network monitoring tool that pings your devices, scans them with **Nmap**, and opens an incident when something goes offline or looks risky. It checks open ports against a rules list of about 196 known risky services (informed by MITRE ATT&CK and CVE data), explains findings in plain English, and alerts the admin by email, tray notification, GUI, or web dashboard.
 
 > **Authorized use only.** Scan only devices and networks you own or have written permission to test. The app asks for explicit scan consent on first run and does not scan until you give it.
 
@@ -11,31 +11,44 @@ A cross-platform (Windows and Linux) network monitoring tool that pings your dev
 - **Uptime monitoring:** pings every device every 30 s; one incident opens when a device goes down and closes when it returns.
 - **Quick and Deep scans:** quick scan (top 200 ports) runs automatically with staggered slots per device; deep scan (top 1,000 ports + OS detection) on demand.
 - **Baselines:** each device keeps a normal state per scan type and reports *new open port*, *software changed*, and *device changed (MAC)*.
+- **Device list upload:** in the desktop window, *Devices > Upload device list (CSV)* replaces the whole list with a checked `device_name,ip_address` file, and *Empty device list* clears it. Both ask first, keep a backup (newest 20) and are written to the audit journal.
 - **Risk rules:** editable `rules.csv` (port, service, meaning, risk, action) with validated upload, automatic backups, and restore.
 - **Moved-device detection:** finds a known MAC at a new IP and asks the admin to confirm (never changes the address automatically).
 - **Alerts:** email (SMTP, grouped to avoid floods), tray icon states, desktop popups.
-- **Interfaces:** desktop GUI (CustomTkinter), system tray, and an HTTPS web dashboard with viewer/admin roles; headless server mode on Linux.
+- **Built-in mail server and local mailbox:** starts with the app on `127.0.0.1:2525` and keeps every alert email (as `.eml` files in `mailbox\`); no mail account needed. Only the app can deliver to it (SMTP AUTH with a secret made at every start), it never relays, and other PCs cannot connect to it.
+- **Mailbox page:** other devices read the alert emails in a browser at `https://<pc-ip>:1725`, a page separate from the monitoring website, with its own mailbox password (HTTPS only, lockout after 5 wrong passwords, 30-minute idle sign-out). The desktop window has a Mailbox window too.
+- **Interfaces:** desktop GUI (CustomTkinter), system tray, and an HTTPS web dashboard with viewer/admin roles; a server mode without a window (`python app.py --headless`).
 - **Security hardening (v4):**
   - Single instance and a fixed web port
   - HTTPS with a self-signed certificate and fingerprint display
   - Secure, HttpOnly, SameSite cookies, with session timeouts
+  - Two-step admin sign-in: after the password, a one-time 6-digit code is sent to the local mailbox (single use, 5 minutes, same address only, newest code only, lockout after 5 wrong tries)
   - CSV formula-injection protection
   - Tamper-evident, HMAC-chained audit journal, with the key stored in the OS keyring
 
-## Quick start
+## Install (end users)
 
-**Windows:** run `build.bat` as Administrator, then launch the "Network Monitor" shortcut.
-**Linux:**
+**One command** (PowerShell, Windows 10/11):
 
-```bash
-chmod +x install.sh run.sh launch-gui.sh
-./install.sh              # desktop; use --server for headless
-sudo ./run.sh
+```powershell
+irm https://raw.githubusercontent.com/me-AMM/Network-Monitor/main/install.ps1 | iex
 ```
 
-Then open `https://localhost:1717`, set the admin password, and add your devices. Requires Python 3 and [Nmap](https://nmap.org/).
+It downloads `NetworkMonitor-Setup.exe` from the latest published Release, checks its SHA-256 against the value pinned in `install.ps1` (and refuses to run anything that does not match), runs the setup as Administrator, and deletes the downloaded file afterwards. Nothing is built on your PC and no source code is left on it.
 
-```bash
+Or download **`NetworkMonitor-Setup.exe`** from [Releases](https://github.com/me-AMM/Network-Monitor/releases) yourself:
+
+Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole app as one program (Python included), makes the shortcuts, opens the firewall ports and offers to install nmap from nmap.org. After installing, only an administrator can change the installed files (always on, for any install folder); other users can still read and run the program. Then launch **Network Monitor**, open `https://localhost:1717`, set the admin password, and add your devices. Each admin sign-in on the web page then asks for a one-time code that arrives in the app's Mailbox. Set the mailbox password in Settings > Local mailbox so other devices can read the alert emails at `https://<pc-ip>:1725`.
+
+## Build it (developers)
+
+On a Windows PC, double-click **`build.bat`** and say Yes to the Administrator question. That one file does everything: it uses Python 3.13, 3.12 or 3.11 (installing 3.13 with winget if none is there; newer Pythons such as 3.15 are not used because PyInstaller cannot yet pack them fully) and installs Inno Setup with winget if it is missing, installs the packages, builds `NetworkMonitor.exe` (the whole app in one file), checks that the new exe can load all its parts, and makes `NetworkMonitor-Setup.exe`. At the end it offers to install the app on that PC.
+
+It also writes the new setup file's version and SHA-256 into `install.ps1` (via `pin_release.ps1`). To publish: commit and push `install.ps1` with your changes, then create a GitHub Release tagged `v<version>` (e.g. `v4.1.0`) and attach `NetworkMonitor-Setup.exe` and `NetworkMonitor-Setup.exe.sha256`. If `install.ps1` and the Release don't match, the one-command install refuses to run.
+
+To run straight from source instead (after `build.bat` ran once), use `start.bat`, or from a Command Prompt opened as Administrator:
+
+```bat
 pip install -r requirements.txt
 python app.py
 ```
@@ -50,16 +63,18 @@ Copy `settings.example.json` to `settings.json` and `devices.example.csv` to `de
 
 No network needed:
 
-```bash
+```bat
 python selftest.py
 python test_v2.py
 python test_extras.py
 python test_security.py
+python test_mailbox.py
+python test_devices.py
 ```
 
 ## Tech
 
-Python, Nmap, Flask + Cheroot (HTTPS), CustomTkinter, pystray, cryptography, keyring.
+Python, Nmap, Flask + Cheroot (HTTPS), aiosmtpd (built-in mail server), CustomTkinter, pystray, cryptography, keyring.
 
 ## Status
 

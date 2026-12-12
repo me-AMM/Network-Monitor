@@ -1,5 +1,8 @@
 """Small web page (Flask + cheroot) that runs inside the app. Same network only, one fixed port (1717 by default).
 
+Admin sign-in has two steps: the password, then a one-time code that the app sends to its local mailbox
+(local_mail.py), so a stolen admin password alone is not enough.
+
 Security (version 4): HTTPS with a self-signed certificate (tls_cert.py). Admin pages and admin sign-in need HTTPS,
 except on this PC itself (localhost); over plain HTTP other PCs get the viewer pages only. Admin sessions end after
 15 minutes without a click, every session after 8 hours, and all of a user's sessions end when the password
@@ -7,9 +10,9 @@ changes. Logins and admin actions go to the tamper-evident journal (events.py).
 
 Two roles: viewer (device up or down) and admin (edit devices, incidents, CSV export, scan details,
 confirm a device that moved to a new IP address, dashboards for the week and for each device). Scans and
-baselines stay desktop-only.
+baselines stay desktop-only. The alert emails are NOT here: they have their own page and password (mail_web.py).
 """
-import csv, hmac, io, json, os, secrets, socket, ssl, sys, threading, time
+import csv, hashlib, hmac, io, json, os, secrets, threading, time
 from datetime import datetime
 from functools import wraps
 from urllib.parse import urlencode
@@ -17,7 +20,7 @@ from urllib.parse import urlencode
 from flask import Flask, Response, redirect, render_template_string, request, send_file, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-import csv_safe, dashboard, events, monitor, rules, scanflow, settings, shared, tls_cert
+import csv_safe, dashboard, events, https_server, local_mail, monitor, page_style, rules, scanflow, settings, shared, tls_cert
 
 BASE_PORT = 1717
 CERT_FILE = os.path.join(monitor.BASE_DIR, "web_cert.pem")       # self-signed HTTPS certificate (made on first start)
@@ -78,7 +81,8 @@ def log_admin(text):
 app = Flask(__name__)
 app.secret_key = _secret()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=64 * 1024,
-                  PERMANENT_SESSION_LIFETIME=8 * 3600)          # SESSION_COOKIE_SECURE is set in start() when HTTPS is on
+                  PERMANENT_SESSION_LIFETIME=8 * 3600,          # SESSION_COOKIE_SECURE is set in start() when HTTPS is on
+                  LOGIN_CODE=True)          # admins need the one-time code from the local mailbox (settings: admin_login_code)
 
 
 def secure_enough():
@@ -156,27 +160,7 @@ def need(role):
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 {% if refresh %}<meta http-equiv="refresh" content="10;url={{ refresh_url }}">{% endif %}<title>Network Monitor</title><link rel="icon" href="/favicon.ico"><style>
-:root{--bg:#F2F4F8;--card:#fff;--bd:#E1E5ED;--tx:#0F172A;--mu:#64748B;--ac:#2457D6;--ok:#15803D;--okb:#DCFCE7;--bad:#B91C1C;--badb:#FEE2E2;--wait:#475569;--waitb:#EAEEF4;--warn:#B45309}
-@media(prefers-color-scheme:dark){:root{--bg:#0F1319;--card:#171C24;--bd:#28303C;--tx:#E7EBF2;--mu:#8C97A9;--ac:#3B82F6;--ok:#4ADE80;--okb:#13301F;--bad:#F87171;--badb:#3A1719;--wait:#9AA6B8;--waitb:#232B37;--warn:#FBBF24}}
-*{box-sizing:border-box}body{margin:0;font:15px Segoe UI,system-ui,sans-serif;background:var(--bg);color:var(--tx)}
-.wrap{max-width:1100px;margin:0 auto;padding:24px 20px}h1{margin:0;font-size:24px}h2{font-size:17px;margin:26px 0 10px}p.mu,.mu{color:var(--mu)}
-nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 18px}nav a,button,.btn{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px 14px;text-decoration:none;font:inherit;cursor:pointer}
-nav a.on,button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}nav form{margin-left:auto}
-.chips{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 16px}.chip{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:7px 14px}
-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--bd);border-radius:12px;overflow:hidden}
-th{text-align:left;color:var(--mu);font-size:12px;padding:10px 12px;background:var(--bg)}td{padding:10px 12px;border-top:1px solid var(--bd);vertical-align:top}
-.pill{display:inline-block;border-radius:12px;padding:3px 11px;font-size:12px;font-weight:700}.reachable{background:var(--okb);color:var(--ok)}.no_response{background:var(--badb);color:var(--bad)}.not_checked{background:var(--waitb);color:var(--wait)}
-.High{color:var(--bad);font-weight:700}.Medium{color:var(--warn);font-weight:700}.Low{color:var(--ok);font-weight:700}.Unverified{color:var(--mu);font-weight:700}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:14px 0}.panel{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px 18px;margin:14px 0}.grid .panel{margin:0}
-.panel h3{margin:0 0 10px;font-size:15px}.kv{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.kv a{color:var(--ac)}
-.plot{height:190px;display:flex;align-items:flex-end;gap:4px;border-bottom:1px solid var(--bd)}.col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
-.col .bar{width:62%;max-width:64px;min-height:2px;background:var(--ac);border-radius:6px 6px 0 0}.col .num{font-weight:700;font-size:13px;margin-bottom:3px}.axis{display:flex;gap:4px;margin-top:6px}.axis span{flex:1;text-align:center;font-size:12px;color:var(--mu)}
-.seg{display:inline-flex;gap:6px;margin-left:10px}.seg a{padding:3px 11px;border:1px solid var(--bd);border-radius:12px;font-size:13px;text-decoration:none;color:var(--tx)}.seg a.on{background:var(--ac);border-color:var(--ac);color:#fff}a.dev{color:var(--ac)}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px 18px;max-width:440px}.card.wide{max-width:none;margin-bottom:12px}
-input,textarea{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:9px 11px;margin:6px 0 12px}textarea{min-height:260px;font-family:Consolas,monospace}
-label{font-size:13px;color:var(--mu)}.err{color:var(--bad)}.okmsg{color:var(--ok)}.tbl{overflow-x:auto}
-.brand{display:flex;align-items:center;gap:12px}.brand img{width:38px;height:38px;border-radius:9px}
-</style></head><body><div class="wrap">
+""" + page_style.CSS + """</style></head><body><div class="wrap">
 <h1 class="brand"><img src="/logo.png" alt="">Network Monitor</h1>
 {% if user %}<nav><a href="/" class="{{ 'on' if tab=='home' }}">Devices</a>
 {% if role=='admin' %}<a href="/admin/dashboard" class="{{ 'on' if tab=='dash' }}">Dashboard</a><a href="/admin/scans" class="{{ 'on' if tab=='scans' }}">Scan details</a><a href="/admin/incidents" class="{{ 'on' if tab=='inc' }}">Incidents</a>
@@ -262,8 +246,7 @@ def setup():
         return redirect("/login")
     if request.remote_addr not in ("127.0.0.1", "::1"):
         return page("<p>The admin password has not been set yet. Open this page <b>on the monitoring PC itself</b> "
-                    "({{ url }}) to set it, or on a server without a screen type "
-                    "<b>./run.sh --set-password admin</b> (Windows: <b>python app.py --set-password admin</b>) "
+                    "({{ url }}) to set it, or type <b>python app.py --set-password admin</b> "
                     "in the program's folder.</p>", url=shared.web_url("localhost"))
     error = ""
     if request.method == "POST":
@@ -302,15 +285,19 @@ def login():
                                  reason="admin sign-in over plain HTTP")
                     error = ("Admin sign-in needs HTTPS. Use the desktop app, or turn on HTTPS in Settings. "
                              "If you typed the admin password on this page, change it.")
+                elif u["role"] == "admin" and app.config["LOGIN_CODE"]:
+                    cid, problem = send_login_code(name, u, ip)
+                    if cid:
+                        session.clear()
+                        session.update(code=cid, csrf=secrets.token_hex(16))
+                        events.audit("LOGIN_CODE_SENT", f"web:{name}", source(), to="local mailbox")
+                        return redirect("/login/code")
+                    events.audit("LOGIN_REFUSED", f"web:{name}", source(), result="refused",
+                                 reason=f"sign-in code not sent: {problem}")
+                    error = (f"Admin sign-in needs a one-time code, but it could not be sent: {problem}. "
+                             "Use the desktop app, or switch on the local mailbox (Settings > Local mailbox).")
                 else:
-                    session.clear()
-                    session.permanent = True
-                    session.update(user=name, role=u["role"], ver=u.get("ver", 0), last_action=time.time(),
-                                   csrf=secrets.token_hex(16))
-                    log_admin("logged in") if u["role"] == "admin" else None
-                    events.audit("LOGIN_SUCCESS", f"web:{name}", source(), role=u["role"],
-                                 https=bool(request.is_secure))
-                    return redirect("/")
+                    return finish_login(name, u, "none")
             else:
                 fails[0] += 1
                 locked = fails[0] >= 5
@@ -324,11 +311,146 @@ def login():
 <label>User name</label><input name="user" autofocus><label>Password</label><input type="password" name="pw">
 <p class="err">{{ error }}</p><button class="pri">Log in</button></form>
 {% if secure %}<p class="mu" style="font-size:12px">Encrypted connection (HTTPS). The first time, compare the certificate
-fingerprint in your browser with the one in the app (Settings &gt; Web page).</p>
+fingerprint in your browser with the one in the app (Settings &gt; Web page).{% if code %} Admins then type a one-time code
+that is sent to the local mailbox.{% endif %}</p>
 {% else %}<p class="err" style="font-size:13px"><b>Viewer sign-in only.</b> This page is not encrypted, so admin sign-in
 is turned off here. Admins: use the desktop app or the https:// address.</p>{% endif %}</div>""",
-                error=error or ("You were signed out after 15 minutes without activity." if request.args.get("idle") else ""),
-                secure=secure_enough())
+                error=error or LOGIN_NOTES.get(request.args.get("idle") and "idle" or request.args.get("code"), ""),
+                secure=secure_enough(), code=app.config["LOGIN_CODE"])
+
+
+LOGIN_NOTES = {"idle": "You were signed out after 15 minutes without activity.",
+               "expired": "The sign-in code expired or was replaced. Sign in again to get a new one.",
+               "locked": "Too many wrong codes. Try again in a few minutes.",
+               "changed": "The password changed while you were signing in. Sign in again."}
+
+
+def finish_login(name, u, second_factor):
+    """The user is who they say: start the session (a new one, so nothing from before carries over)."""
+    session.clear()
+    session.permanent = True
+    session.update(user=name, role=u["role"], ver=u.get("ver", 0), last_action=time.time(), csrf=secrets.token_hex(16))
+    if u["role"] == "admin":
+        log_admin("logged in")
+    events.audit("LOGIN_SUCCESS", f"web:{name}", source(), role=u["role"], https=bool(request.is_secure),
+                 second_factor=second_factor)
+    return redirect("/")
+
+
+# ---------------------------------------------------------------- the one-time sign-in code for admins
+CODE_SECONDS = 5 * 60          # a code works this long, once
+CODE_GAP = 30                  # at most one new code per user every 30 seconds (nobody can flood the mailbox)
+CODE_TRIES = 5                 # wrong codes for one code before it is thrown away
+CODES = {}                     # challenge id -> {user, ver, hash, ip, expires, tries}: only a hash of the code
+LAST_SENT = {}                 # user -> time of the newest code
+_codes_lock = threading.Lock()
+
+
+def _code_hash(code):
+    return hmac.new(app.secret_key, code.encode(), hashlib.sha256).hexdigest()
+
+
+def send_login_code(name, u, ip):
+    """Makes a new 6-digit code for this admin, valid for this address only, and sends it to the local mailbox.
+    Every older code of this user stops working. Returns (challenge id, None) or (None, problem as text)."""
+    if not local_mail.running():
+        return None, local_mail.STATE["error"] or "the local mailbox is not running"
+    now = time.time()
+    with _codes_lock:
+        if now - LAST_SENT.get(name, 0) < CODE_GAP:
+            return None, f"a code was sent less than {CODE_GAP} seconds ago, wait a moment"
+        for old in [k for k, c in CODES.items() if c["user"] == name or c["expires"] < now]:
+            CODES.pop(old)
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        cid = secrets.token_urlsafe(16)
+        CODES[cid] = {"user": name, "ver": u.get("ver", 0), "hash": _code_hash(code), "ip": ip,
+                      "expires": now + CODE_SECONDS, "tries": 0}
+        LAST_SENT[name] = now
+    problem = local_mail.deliver(
+        "[Network Monitor] Sign-in code for the web page",
+        f"Sign-in code: {code}\n\n"
+        f"Someone typed the right password for \"{name}\" on the Network Monitor web page, from {ip}, at {monitor.now()}.\n"
+        f"The code works once, for {CODE_SECONDS // 60} minutes, and only in that browser.\n\n"
+        f"If this was not you, someone knows the {name} password: change it now (web page > Passwords, or "
+        f"python app.py --set-password {name}).\n")
+    if problem:
+        with _codes_lock:
+            CODES.pop(cid, None)
+        return None, problem
+    return cid, None
+
+
+def _where_to_read():
+    """Where the admin finds the code: the desktop app, and the mailbox page on the same address."""
+    host = request.host
+    host = host[:host.index("]") + 1] if host.startswith("[") else host.split(":")[0]
+    try:
+        import mail_web
+        port = mail_web.STATE["port"]
+    except Exception:
+        port = None
+    where = "the Mailbox window of the desktop app"
+    return where + (f", or the mailbox page https://{host}:{port} (mailbox password)" if port else "")
+
+
+@app.route("/login/code", methods=["GET", "POST"])
+def login_code():
+    cid, ip, error = session.get("code"), request.remote_addr, ""
+    with _codes_lock:
+        c = CODES.get(cid) if cid else None
+    if c is None:
+        session.pop("code", None)
+        return redirect("/login?code=expired" if cid else "/login")
+    if c["ip"] != ip or c["expires"] < time.time() or not secure_enough():
+        with _codes_lock:
+            CODES.pop(cid, None)
+        session.pop("code", None)
+        events.audit("LOGIN_CODE_EXPIRED", f"web:{c['user']}", source(), result="fail")
+        return redirect("/login?code=expired")
+    if request.method == "POST":
+        fails = FAILS.get(ip, [0, 0])
+        if fails[1] > time.time():
+            error = "Too many attempts. Try again in a few minutes."
+        else:
+            typed = "".join(request.form.get("code", "").split())
+            if hmac.compare_digest(_code_hash(typed), c["hash"]):
+                with _codes_lock:
+                    CODES.pop(cid, None)
+                FAILS.pop(ip, None)
+                u = load_users().get(c["user"])
+                if u is None or u.get("ver", 0) != c["ver"] or u.get("role") != "admin":
+                    session.pop("code", None)
+                    return redirect("/login?code=changed")
+                return finish_login(c["user"], u, "one-time code from the local mailbox")
+            with _codes_lock:
+                c["tries"] += 1
+                fails[0] += 1                              # wrong codes count with wrong passwords (one lockout)
+                locked = fails[0] >= 5 or c["tries"] >= CODE_TRIES
+                if locked:
+                    fails = [0, time.time() + 300]
+                    CODES.pop(cid, None)
+                FAILS[ip] = fails
+            events.audit("LOGIN_CODE_LOCKED" if locked else "LOGIN_CODE_FAILED", f"web:{c['user']}", source(),
+                         result="fail")
+            if locked:
+                session.pop("code", None)
+                return redirect("/login?code=locked")
+            error = "Wrong code."
+    return page("""<div class="card"><h2>Enter the sign-in code</h2><p class="mu">The password was right. A 6-digit code was
+sent to the local mailbox: read it in {{ where }}. It works once, for {{ minutes }} minutes.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label>Sign-in code</label>
+<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" autofocus>
+<p class="err">{{ error }}</p><button class="pri">Sign in</button></form>
+<form method="post" action="/login/cancel" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ token }}">
+<button>Cancel</button></form></div>""", error=error, where=_where_to_read(), minutes=CODE_SECONDS // 60)
+
+
+@app.route("/login/cancel", methods=["POST"])
+def login_cancel():
+    cid = session.pop("code", None)
+    with _codes_lock:
+        CODES.pop(cid, None)
+    return redirect("/login")
 
 
 @app.route("/logout", methods=["POST"])
@@ -544,49 +666,21 @@ def start(cfg=None):
     """Starts the web page on ONE port (security task NM-SEC-01). If the port is busy the page stays off and
     shared.WEB says why; no other port is tried. HTTPS when cfg["web_https"] is on (NM-SEC-02)."""
     cfg = cfg or settings.load()
-    try:
-        from cheroot import wsgi
-        from cheroot.ssl.builtin import BuiltinSSLAdapter
-    except ImportError:
-        shared.WEB["error"] = "The web page needs 'cheroot'. Run build.bat (Windows) or install.sh (Linux) again."
-        return
     port, https = cfg["web_port"], cfg["web_https"]
     host = "127.0.0.1" if cfg["web_bind"] == "local" else "0.0.0.0"
-
-    class Server(wsgi.Server):
-        def error_log(self, msg="", level=20, traceback=False):
-            # cheroot writes these to sys.stderr, which does not exist in the windowed .exe: a dropped TLS
-            # connection (for example a browser that refused the certificate) would then stop the web page.
-            try:
-                if sys.stderr is not None:
-                    sys.stderr.write(f"{msg}\n")
-            except Exception:
-                pass
-
-        @classmethod
-        def prepare_socket(cls, *a, **kw):
-            sock = super().prepare_socket(*a, **kw)
-            if os.name == "nt":                      # Windows: no other program may share or take over the port
-                sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", ~socket.SO_REUSEADDR), 1)
-            return sock
-
-    server = Server((host, port), app, numthreads=8, server_name="NetworkMonitor")
-    if https:
-        try:
-            tls_cert.ensure_certificate(CERT_FILE, CERT_KEY_FILE)
-            adapter = BuiltinSSLAdapter(CERT_FILE, CERT_KEY_FILE)
-            adapter.context.minimum_version = ssl.TLSVersion.TLSv1_2
-            server.ssl_adapter = adapter
-        except Exception as e:
-            shared.WEB["error"] = (f"The web page could not start with HTTPS ({e}). Use 'Make new certificate' in "
-                                   "Settings, or run build.bat / install.sh again.")
-            return
+    server, problem = https_server.make(app, host, port, https, CERT_FILE, CERT_KEY_FILE, "NetworkMonitor")
+    if problem and problem[0] == "cheroot":
+        shared.WEB["error"] = "The web page needs 'cheroot'. Run build.bat again."
+        return
+    if problem and problem[0] == "https":
+        shared.WEB["error"] = (f"The web page could not start with HTTPS ({problem[1]}). Use 'Make new certificate' in "
+                               "Settings, or run build.bat again.")
+        return
     app.config["SESSION_COOKIE_SECURE"] = https          # the cookie is then only sent over HTTPS
-    try:
-        server.prepare()                                  # binds the port now
-    except OSError:
+    app.config["LOGIN_CODE"] = cfg.get("admin_login_code", True)
+    if problem:
         shared.WEB.update(busy=True, error=f"Web page is OFF: port {port} is used by another program. "
                                            "Close that program or change the port in Settings, then restart.")
         return
     shared.WEB.update(port=port, scheme="https" if https else "http", first_run=not has_admin(), server=server)
-    threading.Thread(target=server.serve, daemon=True, name="web").start()
+    https_server.serve(server, "web")

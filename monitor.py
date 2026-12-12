@@ -1,4 +1,4 @@
-import csv, glob, os, platform, re, shutil, subprocess, sys, threading, time
+import csv, glob, os, re, shutil, subprocess, sys, threading, time
 from datetime import datetime, timedelta
 
 import csv_safe, events            # spreadsheet-safe cells (NM-SEC-03) and the tamper-evident log (NM-SEC-04)
@@ -91,15 +91,11 @@ def load_devices(path):
 
 
 def check(ip):
-    extra = {}
-    if platform.system() == "Windows":
-        cmd = ["ping", "-n", "1", "-w", "1000", ip]
-        extra["creationflags"] = subprocess.CREATE_NO_WINDOW     # no black window for every ping
-    else:
-        cmd = ["ping", "-c", "1", "-W", "1", ip]
+    cmd = ["ping", "-n", "1", "-w", "1000", ip]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=5,
-                           stdin=subprocess.DEVNULL, **extra)
+                           stdin=subprocess.DEVNULL,
+                           creationflags=subprocess.CREATE_NO_WINDOW)      # no black window for every ping
     except subprocess.TimeoutExpired:
         return "no_response"
     out = r.stdout.upper()

@@ -1,6 +1,7 @@
 @echo off
 rem Starts the Network Monitor hidden in the tray every time you log in to Windows (as Administrator, without a prompt).
-rem Uses NetworkMonitor.exe when it exists (build_exe.bat makes it), otherwise app.py with Python.
+rem For a copy run from the source folder (the installed app has its own option in the setup).
+rem Uses NetworkMonitor.exe when it exists (build.bat makes it), otherwise app.py with Python.
 rem   autostart.bat        turn it on
 rem   autostart.bat off    turn it off
 setlocal
@@ -28,7 +29,7 @@ if exist "%~dp0NetworkMonitor.exe" (
 set RUN=
 for /f "delims=" %%p in ('where pythonw 2^>nul') do if not defined RUN set "RUN=%%p"
 if not defined RUN (
-    echo Neither NetworkMonitor.exe nor pythonw was found. Run build.bat (and build_exe.bat) first.
+    echo Neither NetworkMonitor.exe nor pythonw was found. Run build.bat first.
     pause
     exit /b 1
 )

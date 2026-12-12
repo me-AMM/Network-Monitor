@@ -111,11 +111,10 @@ check("without a console, a dropped or plain-HTTP connection does not stop the w
 fp = web.certificate_fingerprint()
 web.tls_cert.ensure_certificate(web.CERT_FILE, web.CERT_KEY_FILE)
 check("the certificate is made once and reused (same fingerprint)", fp and web.certificate_fingerprint() == fp)
-if os.name == "posix":
-    check("only the program's user can read the private key", oct(os.stat(web.CERT_KEY_FILE).st_mode & 0o777) == "0o600")
 
 web.save_user("admin", "correct horse", "admin")
 web.save_user("viewer", "battery staple", "viewer")
+web.app.config["LOGIN_CODE"] = False      # the admin's one-time sign-in code is checked in test_mailbox.py
 LAN = {"REMOTE_ADDR": "192.168.1.20"}
 
 

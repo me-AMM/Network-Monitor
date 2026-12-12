@@ -1,7 +1,8 @@
 """Email alerts: every new incident (and a device that seems to have moved) is also sent by email.
 
 Alerts that arrive close together (a scan can open several incidents at once) are collected for a few seconds
-and sent as ONE email, so a burst does not fill the inbox. Uses only the standard library (smtplib).
+and sent as ONE email, so a burst does not fill the inbox. Every email goes to the built-in local mailbox
+(local_mail.py) while it runs, and also to a real mail server when "Send email alerts" is on (smtplib).
 The settings are in settings.json, so this also works on a server with no window.
 The mail password can be kept out of settings.json with the NETMON_SMTP_PASSWORD environment variable.
 """
@@ -9,7 +10,7 @@ import os, queue, re, smtplib, socket, ssl, threading, time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
-import events, monitor
+import events, local_mail, monitor
 
 BATCH_SECONDS = 20       # alerts within this time of the first one go into the same email
 RETRY_SECONDS = 30       # one more try after a failed send
@@ -32,8 +33,19 @@ def _password(cfg):
 
 def problem_with(cfg):
     """What is missing or wrong in the mail settings, or None when they can be used."""
-    if not cfg["smtp_host"].strip():
+    host = cfg["smtp_host"].strip()
+    if not host:
         return "Enter the mail server (SMTP host)."
+    if "://" in host or "/" in host or " " in host or host.count(":") == 1:
+        return ("Put only the mail server's name in Mail server (for example smtp.gmail.com) "
+                "and its number in the Port box (for example 587).")
+    own = {cfg.get("local_mail_port"): "the built-in mailbox", cfg.get("mailbox_page_port"): "the mailbox page",
+           cfg.get("web_port"): "the web page"}
+    local = host.lower().strip("[]") in ("localhost", "::1", "0.0.0.0") or host.startswith("127.")
+    if local and cfg["smtp_port"] in own:
+        return (f"Port {cfg['smtp_port']} on this PC is {own[cfg['smtp_port']]} of Network Monitor, not an outside "
+                "mail server. Alerts already go to the built-in mailbox; outside email is for a real mail server "
+                "such as smtp.gmail.com. Turn it off to use only the built-in mailbox.")
     if not 1 <= cfg["smtp_port"] <= 65535:
         return "The mail server port must be from 1 to 65535."
     if cfg["smtp_security"] not in ("starttls", "ssl", "none"):
@@ -140,9 +152,14 @@ class Mailer:
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
 
+    @staticmethod
+    def _local(cfg):
+        return cfg.get("local_mailbox", True) and local_mail.running()
+
     def notify(self, text):
-        """Adds one alert line. Does nothing when email alerts are off."""
-        if self.get_cfg()["email_enabled"]:
+        """Adds one alert line. Does nothing when email alerts and the local mailbox are both off."""
+        cfg = self.get_cfg()
+        if cfg["email_enabled"] or self._local(cfg):
             self.items.put((monitor.now(), text))
 
     def incident(self, event, row):
@@ -165,30 +182,45 @@ class Mailer:
             self.send_batch(batch)
 
     def send_batch(self, batch):
+        """Sends one email for the batch: to the local mailbox (while it runs) and to the mail server (when email
+        alerts are on). Returns the mail server's problem as text, or None."""
         cfg = self.get_cfg()
+        local = self._local(cfg)
+        if not (cfg["email_enabled"] or local):
+            return None
+        subject, body = compose(batch)
+        if local:
+            problem = local_mail.deliver(subject, body)
+            if problem:
+                self.on_problem(f"An alert could not be put in the local mailbox: {problem}")
         if not cfg["email_enabled"]:
             return None
-        seen, lines = set(), []
-        for ts, text in batch:
-            if text not in seen:
-                seen.add(text)
-                lines.append(f"{ts}  {text}")
-        n = len(lines)
-        if n > MAX_LINES:
-            lines = lines[:MAX_LINES] + [f"... and {n - MAX_LINES} more. Open the monitor to see them all."]
-        subject = f"[Network Monitor] {n} alert{'s' if n != 1 else ''}"
-        if n == 1:
-            subject += ": " + batch[0][1][:90]
-        body = (f"The Network Monitor on {socket.gethostname()} has {n} new alert{'s' if n != 1 else ''}:\n\n"
-                + "\n".join(lines)
-                + "\n\nOpen the Network Monitor (window or web page) to see the details. An incident closes by itself "
-                  "when the problem is gone.\n")
-        if events.JOURNAL is not None:      # the anchor proves later what the tamper-evident log said at this moment
-            body += (f"\nLog anchor: {events.head()}  (keep this email: Settings > Tamper-evident log can check this "
-                     "anchor later to show the log was not rewritten)\n")
         error = send(cfg, subject, body)
         if error and not self.stopping.wait(RETRY_SECONDS):
             error = send(cfg, subject, body)
         if error:
             self.on_problem(f"Email alert could not be sent: {error}")
         return error
+
+
+def compose(batch):
+    """batch = [(time, text)] -> (subject, body) of one alert email."""
+    seen, lines = set(), []
+    for ts, text in batch:
+        if text not in seen:
+            seen.add(text)
+            lines.append(f"{ts}  {text}")
+    n = len(lines)
+    if n > MAX_LINES:
+        lines = lines[:MAX_LINES] + [f"... and {n - MAX_LINES} more. Open the monitor to see them all."]
+    subject = f"[Network Monitor] {n} alert{'s' if n != 1 else ''}"
+    if n == 1:
+        subject += ": " + batch[0][1][:90]
+    body = (f"The Network Monitor on {socket.gethostname()} has {n} new alert{'s' if n != 1 else ''}:\n\n"
+            + "\n".join(lines)
+            + "\n\nOpen the Network Monitor (window or web page) to see the details. An incident closes by itself "
+              "when the problem is gone.\n")
+    if events.JOURNAL is not None:      # the anchor proves later what the tamper-evident log said at this moment
+        body += (f"\nLog anchor: {events.head()}  (keep this email: Settings > Tamper-evident log can check this "
+                 "anchor later to show the log was not rewritten)\n")
+    return subject, body

@@ -1,3 +1,180 @@
+NETWORK MONITOR 4.1.0 - ONE-COMMAND INSTALL AND DEVICE LIST UPLOAD
+
+- One-command install from GitHub: install.ps1. Run in PowerShell:
+    irm https://raw.githubusercontent.com/me-AMM/Network-Monitor/main/install.ps1 | iex
+  It downloads NetworkMonitor-Setup.exe from the GitHub Release v<version>, checks its SHA-256 against the
+  value pinned in install.ps1 (a file that does not match is never run), runs the setup as Administrator and
+  deletes the download afterwards, also after a failure. Nothing is built and no source is left on the PC.
+- build.bat step 6 (pin_release.ps1) writes the new setup's version and SHA-256 into install.ps1 and makes
+  NetworkMonitor-Setup.exe.sha256, and prints the publish steps.
+- Desktop window: the "Edit devices" button is now "Devices" with Edit devices..., Upload device list (CSV)...,
+  Empty device list... and Open device backups folder.
+  Upload replaces devices.csv with a checked CSV file (devices_io.py): header device_name,ip_address (Excel
+  names such as "Device Name" and a UTF-8 BOM are accepted), valid names and IPv4 addresses, no duplicates,
+  up to 50 devices, no formula cells, at most 256 KB. All bad lines are listed at once and nothing changes.
+  Empty clears the list. Both ask first, back up the current list to backups\devices (newest 20 kept) and
+  are journaled: DEVICES_UPLOADED (file name and SHA-256), DEVICES_UPLOAD_REJECTED, DEVICES_EMPTIED.
+- File protection is unchanged: the setup still locks the install folder to Administrators and SYSTEM.
+- New test: test_devices.py. Version 4.1.0.
+
+NETWORK MONITOR - FIXES: WEB PAGE AND MAILBOX PAGE DID NOT START, TRAY "OPEN MAILBOX"
+
+- Fixed (the main bug): in the installed app the web page and the mailbox page never started. The footer
+  said "The web page is not available: DLL load failed while importing _rust". build.bat had picked the
+  newest Python on the PC (3.15). With 3.15, the cryptography package needs python3t.dll, and PyInstaller
+  did not put that file into NetworkMonitor.exe. Without cryptography there is no HTTPS certificate, so
+  neither page could start, and the admin sign-in code could not be read either. build.bat now uses only
+  Python 3.13, 3.12 or 3.11 (it installs 3.13 with winget when none of them is there, and leaves newer
+  Pythons alone).
+- New guard: build.bat starts the new exe once in a hidden check mode (--check-build) that loads every part
+  that only breaks inside a packaged exe (cryptography with a real test certificate, cheroot TLS, both web
+  pages, the mail server, keyring, the tray, the window). If anything fails, the exe is deleted and the
+  build stops with the error, so a broken exe can never reach the setup again.
+- Fixed: the setup's "hide the files" option took read access away from normal users. Windows needs that
+  access to start a program from a shortcut, even for an administrator, so the installed app could not be
+  started at all ("can't access file"). The option is removed: Users always keep read + run, and only
+  Administrators and SYSTEM can change anything (the protection itself is unchanged).
+  To repair a PC that was installed with the old setup, run once in an Administrator PowerShell:
+    icacls "C:\Program Files\Network Monitor" /grant "*S-1-5-32-545:(OI)(CI)RX" /T
+  (or install the new setup over it).
+- Fixed: Settings let you save an outside mail server such as "127.0.0.1:1725" (the port typed into the
+  server name, and 1725 is the mailbox web page, not a mail server), so every alert email then failed.
+  Settings now asks for the port in the Port box and refuses this PC's own mailbox (2525), mailbox page
+  (1725) and web page (1717) ports, explaining that the built-in mailbox already gets every alert.
+- New: "Open mailbox" in the tray menu, under "Open web page". It opens the mailbox page in the browser, or
+  the Mailbox window when the page is switched off, and is greyed out while the mail server is off.
+- Changed: web pages are opened through explorer.exe, so the browser starts as the signed-in user and not
+  as Administrator (the app itself runs as Administrator; some browsers refuse to start that way).
+- Tests: test_mailbox.py checks the tray item, the mail server checks, the browser launch and the build
+  check (74 checks).
+
+NETWORK MONITOR - ONE BUILD FILE
+
+- build.bat now does the whole build in one run (build_exe.bat and build_installer.bat are gone): Python
+  (installed with winget if missing, and found in the same window afterwards), the packages and PyInstaller,
+  NetworkMonitor.exe, Inno Setup 6 (installed with winget if missing) and NetworkMonitor-Setup.exe. At the end
+  it offers to install the app on this PC. One Administrator question at the start.
+- Fixed: the old exe build checked only that NetworkMonitor.exe existed afterwards, so a leftover file from an
+  earlier build could hide a failed build. The old files are now deleted before each build.
+- Corrected: the setup no longer bundles the Nmap installer. Nmap's packet-capture driver (Npcap) may not be
+  redistributed under its free license, and its free installer cannot run silently. When nmap is missing, the
+  setup now offers to install it from the official source (winget: Insecure.Nmap, from nmap.org) or opens
+  the Nmap download page. The "nmap is not installed" messages point to nmap.org instead of build.bat.
+- build.bat no longer opens firewall ports or makes a start.bat shortcut: the setup does that for the
+  installed app. start.bat still runs the app from the source.
+
+NETWORK MONITOR - INSTALLED FILES CAN ONLY BE CHANGED BY AN ADMINISTRATOR
+
+- The setup now ALWAYS protects the program folder (before, this was an option and only hid the files):
+  Administrators own every file and folder; the folder stops inheriting permissions from its parent; only
+  Administrators and SYSTEM get full control; Users get read + run (a "hide" option that removed even that was
+  dropped later: see the fixes above); every file and subfolder, including the files the app makes later, inherits exactly that. So the
+  program, settings, devices, incidents, journal, mailbox, certificate and password files cannot be changed,
+  added or deleted without Administrator rights. The app still writes its data because it always runs as
+  Administrator. Same file formats, no encryption.
+- Works for any install folder. Before, choosing a folder such as C:\NetworkMonitor would have left the files
+  editable by every signed-in user (C:\ gives them "Modify" on new folders).
+- Each step is checked; if Windows refuses, the setup shows a red warning with the commands to fix it by hand.
+  Group names are given as SIDs, so it also works on Windows in other languages.
+- Fixed: "Start Network Monitor in the tray when I log in" used a Startup-folder shortcut, which Windows
+  blocks for programs that need Administrator rights, so it never started. It is now a scheduled task "at
+  logon, highest privileges" like autostart.bat (no time limit, keeps running on battery), removed on uninstall.
+- Changes to incident data by an administrator are still caught by the tamper-evident journal.
+- installer.iss only; no change to the app's code.
+
+NETWORK MONITOR - ONE SETUP FILE (installer)
+
+- The app ships as ONE setup file, NetworkMonitor-Setup.exe, instead of a zip of source plus build.bat. The
+  person runs the setup once; it installs the whole program as a single file (NetworkMonitor.exe, with Python
+  and the packages inside), makes the Start-menu and desktop shortcuts, opens the firewall ports and installs
+  nmap. Python is not needed on their PC. Uninstall from Settings > Apps or the Start-menu entry.
+- "Lock the program folder" (a setup option, on by default) removes inherited permissions and grants only
+  Administrators and SYSTEM (icacls). Standard users can then neither read nor change the installed files
+  (the password hashes, the TLS key, the journal and the incident data); the app still runs because it asks
+  for Administrator rights. Installing into Program Files already stops standard users from changing the files.
+- Honest limit: a one-file .exe hides the source from casual users but is not encryption. A determined person
+  can unpack a PyInstaller .exe and read the code, and any administrator can read the installed files. The
+  journal's secret key stays in Windows Credential Manager, not in the folder.
+- New files: installer.iss (Inno Setup script) and build_installer.bat. build_exe.bat gained a "forinstaller"
+  mode (no desktop shortcut, no pause) that build_installer.bat uses. No change to the app's code: all 234
+  test checks are unchanged. build.bat is now a developer step (install the packages before building).
+
+NETWORK MONITOR - ONE-TIME SIGN-IN CODE FOR WEB PAGE ADMINS
+
+- Admin sign-in on the web page now has two steps. After the right admin password, the app sends a one-time
+  6-digit code to its local mailbox (through the built-in mail server); the admin reads it in the Mailbox window
+  or on the mailbox page and types it in. A stolen admin password alone is no longer enough.
+- The code works once, for 5 minutes, only from the address (and browser session) that typed the password. Only
+  the newest code of a user works. At most one code every 30 seconds per user, so nobody can flood the mailbox.
+  Wrong codes count with wrong passwords: 5 lock that address out for 5 minutes and throw the code away. The app
+  keeps only a keyed hash of the code. A password change between the two steps cancels the sign-in.
+- Fails closed: while the local mailbox is off, admin sign-in on the web page is refused with a clear reason
+  (the desktop app always works). Viewers sign in with their password only.
+- Tamper-evident log: LOGIN_CODE_SENT, LOGIN_CODE_FAILED, LOGIN_CODE_EXPIRED, LOGIN_CODE_LOCKED, and
+  LOGIN_SUCCESS records which second factor was used.
+- Settings > Web page: "Admins also type a one-time code sent to the local mailbox" (on by default, applied at
+  once). settings.json: admin_login_code. Server mode prints how admins sign in.
+- test_mailbox.py: 19 new checks (67 in total). test_v2.py and test_security.py switch the code off for their
+  own web checks (they test other things).
+
+NETWORK MONITOR - THE MAILBOX GETS ITS OWN PAGE
+
+- The alert emails now have their own web page, separate from the monitoring web page: https://<pc-ip>:1725
+  with its own mailbox password. The Mailbox tab is removed from the monitoring web page. Judges or team
+  members can read the alerts without the web page's admin password, and the mailbox password does not open
+  the web page.
+- Security: HTTPS only (the web page's certificate, one fingerprint); its own sign-in cookie (netmon_mailbox)
+  and its own session key, made at every start, so a web page sign-in never opens the mailbox; the password is
+  set only on the monitoring PC (desktop Settings, python app.py --set-password mailbox, or the page opened on
+  this PC) and only its hash is saved (mailbox_password.json); 5 wrong passwords lock a device out for 5
+  minutes; sessions end after 30 minutes without a click, after 8 hours, when the password changes and when the
+  app restarts; CSRF tokens on every form; read-only. Sign-ins, failures, lockouts, time-outs, sign-outs and
+  downloads go to the tamper-evident log.
+- Settings > Local mailbox: the mailbox page on/off, its port and "Listen on" (all networks or this PC only),
+  and "Set mailbox password...". settings.json: mailbox_page, mailbox_page_port, mailbox_page_bind. The three
+  ports (web page, mail server, mailbox page) must differ. The window footer shows the mailbox page address.
+- build.bat also opens port 1725 in the firewall, for your own network only.
+- The web page and the mailbox page share the same HTTPS server code (https_server.py: one fixed port,
+  SO_EXCLUSIVEADDRUSE, TLS 1.2 or newer) and the same look (page_style.py). New file mail_web.py.
+- test_mailbox.py now has 48 checks, including the separate sign-in, lockout, time-out and a real HTTPS start.
+
+NETWORK MONITOR - BUILT-IN MAIL SERVER AND LOCAL MAILBOX
+
+- The app now starts its own small mail server (aiosmtpd) every time it starts. Every alert email is delivered
+  to it and kept in a local mailbox, also when "Send email alerts" is off: no mail account or internet needed.
+  The messages are .eml files in mailbox\ (the newest 1,000 are kept).
+- Read them with the new Mailbox button in the window (new messages show up by themselves, "Send test message",
+  "Open mailbox folder") or on the web page's new Mailbox tab (admins; each message can be downloaded as .eml).
+- With "Send email alerts" on as well, every alert goes to the local mailbox and to the mail server.
+- Security: listens on 127.0.0.1 only (port 2525, one fixed port bound with SO_EXCLUSIVEADDRUSE, like the web
+  page); accepts mail only after SMTP AUTH with a random secret made at every start and kept in memory only;
+  accepts one address only and never relays; 1 MB per message; message names are checked so no other file can
+  be opened through the web page; a message is shown as plain text and downloaded as an attachment, never run
+  as HTML. Viewers cannot open the Mailbox. The mail server start and every .eml download are written to the
+  tamper-evident log.
+- Settings > Local mailbox (on/off, port; applied after a restart). settings.json: local_mailbox,
+  local_mail_port. A busy port leaves the mailbox off with a clear message (footer and Mailbox window).
+- New file local_mail.py; new test file test_mailbox.py (29 checks). mailer.py builds the email once and sends
+  it to both places. requirements.txt adds aiosmtpd; build_exe.bat includes it in NetworkMonitor.exe.
+
+NETWORK MONITOR - CHANGES AFTER VERSION 4 (Windows only)
+
+- Linux support is removed. The app runs on Windows only; on another system app.py stops with
+  "Network Monitor runs on Windows only."
+- Removed files: install.sh, run.sh, launch-gui.sh and netmon.png (the icon of the Linux menu launcher).
+- Pings use the Windows ping command only. MAC addresses come from "arp -a" only and this PC's networks from
+  Windows only ("ip neigh" and "ip addr" are gone). Administrator is the only full scan right (no root, setcap or
+  nmap --privileged). Folders and the web page open with Windows' own programs. The single-copy lock uses msvcrt
+  only. The window font, window icon, maximised window and tray use the Windows way only. The few macOS lines are
+  removed too.
+- Server mode stays (python app.py --headless). It no longer starts by itself when there is no screen (that was
+  a Linux check).
+- "Closing the window keeps monitoring running in the tray" is simply on by default (it used to be off on Linux).
+- Tests: the Linux checks in test_extras.py are replaced by Windows checks (the ping command, reading "arp -a",
+  the local-network check). The Linux-only file permission checks are removed from test_extras.py and
+  test_security.py.
+- README.md and docs\USER_GUIDE.txt describe Windows only. The server-mode steps now use python app.py.
+
 NETWORK MONITOR - CHANGES IN VERSION 4 (security and new logo)
 
 New logo

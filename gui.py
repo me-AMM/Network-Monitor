@@ -4,14 +4,14 @@ Start it with app.py. The monitoring itself is in service.py, so it keeps runnin
 in the tray. The heavy lists (devices, incidents, scan findings) are drawn as tables and text blocks instead of
 one widget per item, and they are only redrawn when their data changed, so the window stays smooth with 50 devices.
 """
-import hashlib, ipaddress, os, platform, queue, threading, time
+import hashlib, ipaddress, os, queue, threading, time
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
 import customtkinter as ctk
-import discovery, events, mailer, monitor, rules, scanflow, scanner, scheduler, shared, tray
-from service import CONSENT_TEXT, open_path
+import devices_io, discovery, events, local_mail, mailer, monitor, rules, scanflow, scanner, scheduler, settings, shared, tray
+from service import CONSENT_TEXT, mail_web, open_path
 
 MAX_DEVICES = shared.MAX_DEVICES    # 50
 NAME_RE = shared.NAME_RE
@@ -19,8 +19,7 @@ QUICK, DEEP = scanner.QUICK, scanner.DEEP
 TOP_FINDINGS = 8                    # findings shown per device before "Show all"
 TICK, NO_TICK = "☑", "☐"  # ballot box with / without check
 
-SYSTEM = platform.system()
-FONT = "Segoe UI" if SYSTEM == "Windows" else ("SF Pro Text" if SYSTEM == "Darwin" else "DejaVu Sans")
+FONT = "Segoe UI"
 
 # ---------------------------------------------------------------- look
 # (light mode, dark mode)
@@ -68,14 +67,9 @@ def plural(n, word):
 
 
 def set_window_icon(win):
-    """The program icon in the title bar and the taskbar (Windows: netmon.ico, Linux: drawn with Pillow)."""
+    """The program icon (netmon.ico) in the title bar and the taskbar."""
     try:
-        if SYSTEM == "Windows":
-            win.iconbitmap(monitor.resource("netmon.ico"))
-        else:
-            from PIL import ImageTk
-            win._icon_img = ImageTk.PhotoImage(tray.make_icon(False, 64))
-            win.iconphoto(False, win._icon_img)
+        win.iconbitmap(monitor.resource("netmon.ico"))
     except Exception:                       # no icon is never a reason to stop
         pass
 
@@ -709,6 +703,147 @@ class RestoreDialog(Dialog):
         self.on_restore(b)
 
 
+# ---------------------------------------------------------------- local mailbox
+class MailboxDialog(Dialog):
+    """The alert emails kept by the built-in mail server (local_mail.py). New messages show up by themselves."""
+
+    def __init__(self, master):
+        super().__init__(master, "Mailbox", 900, 660, self._status(master.svc.mailbox_url), modal=False)
+        self.body.grid_columnconfigure(0, weight=1)
+        self.body.grid_rowconfigure(0, weight=2)
+        self.body.grid_rowconfigure(1, weight=3)
+        heads = {"when": ("Received", 165, False), "subject": ("Subject", 430, True), "sender": ("From", 230, False)}
+        card, self.tree = table(self.body, tuple(heads), heads)
+        card.grid(row=0, column=0, sticky="nsew")
+        tcard, self.text = text_block(self.body)
+        tcard.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
+        self.tree.bind("<<TreeviewSelect>>", self._show)
+        primary(self.bar, "Close", 100, self.destroy).pack(side="right")
+        self.test_btn = secondary(self.bar, "Send test message", 160, self.test)
+        self.test_btn.pack(side="left")
+        if not local_mail.running():
+            self.test_btn.configure(state="disabled")
+        secondary(self.bar, "Open mailbox folder", 170, self.open_folder).pack(side="left", padx=(10, 0))
+        self.newest = None
+        self.fill()
+        self.after(3000, self._watch)
+
+    @staticmethod
+    def _status(url):
+        if not local_mail.running():
+            return local_mail.STATE["error"] or "The local mailbox is off. Switch it on in Settings > Local mailbox."
+        text = (f"The built-in mail server runs on this PC only ({local_mail.address()}). Every alert email is kept "
+                f"here (the newest {local_mail.KEEP}).")
+        if url:
+            text += (f" Other devices read the same messages in a browser at {url} with the mailbox password "
+                     "(not the web page's password).")
+            if mail_web is None or not mail_web.has_password():
+                text += " Set that password first: Settings > Local mailbox."
+        elif mail_web is not None and mail_web.STATE["error"]:
+            text += " " + mail_web.STATE["error"]
+        return text
+
+    def fill(self):
+        msgs = local_mail.list_messages(500)
+        keep = self.tree.selection()
+        self.tree.delete(*self.tree.get_children())
+        for m in msgs:
+            self.tree.insert("", "end", iid=m["id"], values=(m["when"], m["subject"], m["sender"]))
+        self.newest = msgs[0]["id"] if msgs else None
+        if not msgs:
+            fill_text(self.text, [("No messages yet. ", "bold"),
+                                  ("Every new incident is sent here. Choose Send test message to try it.", "muted")])
+        elif keep and self.tree.exists(keep[0]):
+            self.tree.selection_set(keep[0])
+        else:
+            self.tree.selection_set(msgs[0]["id"])           # shows the newest message
+
+    def _watch(self):
+        if not self.winfo_exists():
+            return
+        newest = local_mail.list_messages(1)
+        if (newest[0]["id"] if newest else None) != self.newest:
+            self.fill()
+        self.after(3000, self._watch)
+
+    def _show(self, _event=None):
+        sel = self.tree.selection()
+        m = local_mail.read(sel[0]) if sel else None
+        if m is None:
+            return
+        fill_text(self.text, [(m["subject"] + "\n", "title"), (f"From {m['sender']}   To {m['to']}\n", "muted"),
+                              (f"Received {m['when']}\n\n", "muted"), (m["body"], "")])
+
+    def apply_theme(self):
+        theme_text(self.text)
+        self._show()
+
+    def open_folder(self):
+        os.makedirs(local_mail.MAILBOX_DIR, exist_ok=True)
+        if not open_path(local_mail.MAILBOX_DIR):
+            self.error.configure(text=f"The messages are in {local_mail.MAILBOX_DIR}", text_color=MUTED)
+
+    def test(self):
+        self.test_btn.configure(state="disabled")
+        self.error.configure(text="Sending a test message...", text_color=MUTED)
+        result = queue.Queue()
+        threading.Thread(target=lambda: result.put(local_mail.send_test()), daemon=True).start()
+
+        def wait():
+            if not self.winfo_exists():
+                return
+            try:
+                problem = result.get_nowait()
+            except queue.Empty:
+                self.after(150, wait)
+                return
+            self.test_btn.configure(state="normal")
+            if problem:
+                self.error.configure(text=f"Not delivered: {problem}", text_color=RED_TEXT)
+            else:
+                self.error.configure(text="Delivered. It is the newest message in the list.", text_color=col(GREEN_TEXT))
+                self.tree.selection_set(())
+                self.fill()
+        wait()
+
+
+class MailboxPasswordDialog(Dialog):
+    """Sets the password of the mailbox page (separate from the web page's admin and viewer passwords)."""
+
+    def __init__(self, master, on_saved):
+        super().__init__(master, "Mailbox password", 520, 360,
+                         "Other devices sign in to the mailbox page with this password. It is not the web page's "
+                         "password. Saving it signs out every open mailbox session.")
+        self.on_saved = on_saved
+        self.body.grid_columnconfigure(1, weight=1)
+        self.pw, self.pw2 = (ctk.CTkEntry(self.body, height=34, corner_radius=8, font=font(13), fg_color=SURFACE,
+                                          border_color=BORDER, text_color=TEXT, show="*") for _ in range(2))
+        for i, (label, e) in enumerate((("New password", self.pw), ("Repeat it", self.pw2))):
+            ctk.CTkLabel(self.body, text=label, font=font(13), text_color=MUTED, anchor="w").grid(
+                row=i, column=0, sticky="w", padx=(0, 12), pady=6)
+            e.grid(row=i, column=1, sticky="ew", pady=6)
+        primary(self.bar, "Save", 100, self.save).pack(side="right")
+        secondary(self.bar, "Cancel", 100, self.destroy).pack(side="right", padx=(0, 10))
+        self.bind("<Return>", lambda e: self.save())
+        self.after(200, self.pw.focus_set)
+
+    def save(self):
+        pw = self.pw.get()
+        if pw != self.pw2.get():
+            self.error.configure(text="The two passwords do not match.", text_color=RED_TEXT)
+            return
+        try:
+            problem = mail_web.save_password(pw)
+        except OSError as e:
+            problem = f"Could not save it ({e})."
+        if problem:
+            self.error.configure(text=problem, text_color=RED_TEXT)
+            return
+        events.audit("PASSWORD_CHANGED", events.desktop_actor(), "desktop", target="mailbox")
+        self.destroy()
+        self.on_saved()
+
+
 # ---------------------------------------------------------------- settings dialog
 class SettingsDialog(Dialog):
     """Running in the background (tray) and email alerts. Saved in settings.json."""
@@ -760,8 +895,7 @@ class SettingsDialog(Dialog):
         self.popup_var = check("Show a short message next to the tray icon for every new incident", cfg["tray_popups"])
         if not app.tray.running:
             note("The tray icon is not available on this computer, so closing the window stops the monitor. "
-                 + ("On Linux, GNOME needs the AppIndicator extension; see README." if SYSTEM == "Linux"
-                    else "Run build.bat again to install it."))
+                 "Run build.bat again to install it.")
 
         heading("Email alerts")
         note("Sends an email for every new incident and for a device that seems to have moved. Incidents that happen "
@@ -784,11 +918,44 @@ class SettingsDialog(Dialog):
         self.to = entry("Send to", cfg["mail_to"])
         note("Several addresses can be separated with commas. From can stay empty when the user name is an email address.")
 
+        heading("Local mailbox")
+        note("A small mail server starts with the app and keeps every alert email in a mailbox on this PC (Mailbox "
+             "button). No mail account is needed. The mail server listens on this PC only (127.0.0.1), so nobody on "
+             "the network can send mail into it.")
+        self.local_var = check("Start the built-in mail server and keep a local mailbox", cfg["local_mailbox"])
+        self.local_port = entry("Mail server port", cfg["local_mail_port"])
+        note("The mailbox page lets other devices read the mailbox in a browser. It is separate from the web page: its "
+             "own address, its own password, HTTPS only (the same certificate as the web page). Changes to the ports "
+             "and switches here apply after a restart.")
+        self.page_var = check("Let other devices read the mailbox in a browser (mailbox page)", cfg["mailbox_page"])
+        self.page_port = entry("Mailbox page port", cfg["mailbox_page_port"])
+        ctk.CTkLabel(body, text="Listen on", font=font(13), text_color=MUTED, anchor="w").grid(row=r, column=0, sticky="w", pady=4)
+        self.page_bind = ctk.CTkSegmentedButton(body, values=list(self.BIND), font=font(12), height=32,
+                                                corner_radius=8, fg_color=SURFACE_2, selected_color=ACCENT,
+                                                selected_hover_color=ACCENT_HOVER, unselected_color=SURFACE_2,
+                                                unselected_hover_color=BORDER, text_color=TEXT)
+        self.page_bind.set(next(k for k, v in self.BIND.items() if v == cfg["mailbox_page_bind"]))
+        self.page_bind.grid(row=r, column=1, sticky="w", pady=4)
+        r += 1
+        row = ctk.CTkFrame(body, fg_color="transparent")
+        row.grid(row=r, column=1, sticky="w", pady=(2, 2))
+        r += 1
+        secondary(row, "Set mailbox password...", 190, self.set_mailbox_password).pack(side="left")
+        self.mail_pw_label = ctk.CTkLabel(body, text=self._mailbox_password_text(), font=font(12), text_color=MUTED,
+                                          anchor="w", justify="left", wraplength=380)
+        self.mail_pw_label.grid(row=r, column=1, sticky="w", pady=(0, 6))
+        r += 1
+
         heading("Web page")
         note("With HTTPS on, the connection to the web page is encrypted. Browsers warn once because this app makes its "
              "own certificate: open the certificate details in the browser and check that its SHA-256 fingerprint is "
              "the one below. With HTTPS off, other PCs can only use the viewer pages. Changes here apply after a restart.")
         self.https_var = check("Use HTTPS (encrypted, recommended)", cfg["web_https"])
+        self.code_var = check("Admins also type a one-time code sent to the local mailbox (recommended)",
+                              cfg["admin_login_code"])
+        note("After the right admin password, the web page asks for a 6-digit code that the app sends to its local "
+             "mailbox (Mailbox window here, or the mailbox page). A stolen password alone is then not enough. While the "
+             "local mailbox is off, admins cannot sign in to the web page (the desktop app always works). Applied at once.")
         self.web_port = entry("Port", cfg["web_port"])
         ctk.CTkLabel(body, text="Listen on", font=font(13), text_color=MUTED, anchor="w").grid(row=r, column=0, sticky="w", pady=4)
         self.bind_btn = ctk.CTkSegmentedButton(body, values=list(self.BIND), font=font(12), height=32,
@@ -848,8 +1015,38 @@ class SettingsDialog(Dialog):
             web_port = int(self.web_port.get().strip())
         except ValueError:
             web_port = 0
-        cfg.update(web_https=self.https_var.get(), web_port=web_port, web_bind=self.BIND[self.bind_btn.get()])
+        cfg.update(web_https=self.https_var.get(), web_port=web_port, web_bind=self.BIND[self.bind_btn.get()],
+                   admin_login_code=self.code_var.get())
+        try:
+            local_port = int(self.local_port.get().strip())
+        except ValueError:
+            local_port = 0
+        try:
+            page_port = int(self.page_port.get().strip())
+        except ValueError:
+            page_port = 0
+        cfg.update(local_mailbox=self.local_var.get(), local_mail_port=local_port, mailbox_page=self.page_var.get(),
+                   mailbox_page_port=page_port, mailbox_page_bind=self.BIND[self.page_bind.get()])
         return cfg
+
+    # ---- the mailbox page password
+    @staticmethod
+    def _mailbox_password_text():
+        if mail_web is None:
+            return "The mailbox page is not available (run build.bat again)."
+        return "Password is set." if mail_web.has_password() else "No password yet: other devices cannot sign in."
+
+    def set_mailbox_password(self):
+        if mail_web is None:
+            self.error.configure(text="The mailbox page is not available. Run build.bat again.", text_color=RED_TEXT)
+            return
+        MailboxPasswordDialog(self, self._mailbox_password_saved)
+
+    def _mailbox_password_saved(self):
+        self.mail_pw_label.configure(text=self._mailbox_password_text())
+        self.error.configure(text="Mailbox password saved. Every open mailbox session was signed out.",
+                             text_color=col(GREEN_TEXT))
+        self.app._refresh_footer()
 
     # ---- web page certificate (NM-SEC-02)
     @staticmethod
@@ -950,10 +1147,13 @@ class SettingsDialog(Dialog):
 
     def save(self):
         cfg = self._values()
-        if not 1024 <= cfg["web_port"] <= 65535:
-            self.error.configure(text="The web page port must be a number from 1024 to 65535.", text_color=RED_TEXT)
+        problem = settings.port_problem(cfg)
+        if problem:
+            self.error.configure(text=problem, text_color=RED_TEXT)
             return
-        web_changed = any(cfg[k] != self.app.svc.cfg.get(k) for k in ("web_https", "web_port", "web_bind"))
+        web_changed = any(cfg[k] != self.app.svc.cfg.get(k)
+                          for k in ("web_https", "web_port", "web_bind", "local_mailbox", "local_mail_port",
+                                    "mailbox_page", "mailbox_page_port", "mailbox_page_bind"))
         if cfg["email_enabled"]:
             problem = mailer.problem_with(cfg)
             if problem:
@@ -964,7 +1164,7 @@ class SettingsDialog(Dialog):
         except OSError as e:
             self.error.configure(text=f"Could not save settings.json ({e}).", text_color=RED_TEXT)
             return
-        self.app._alert("Settings saved. Restart Network Monitor to apply the web page changes." if web_changed
+        self.app._alert("Settings saved. Restart Network Monitor to apply the web page and mailbox changes." if web_changed
                         else "Settings saved.", 12 if web_changed else 5, error=False)
         self.destroy()
 
@@ -993,7 +1193,7 @@ class App(ctk.CTk):
         self.ticked = set()
         self.table_rows = None
         self.alert_until = 0
-        self.editor = self.results_win = self.discovery_win = None
+        self.editor = self.results_win = self.discovery_win = self.mailbox_win = None
         self.consent_asked = False
         self.tray_cmds = queue.Queue()
         self.told_tray = False
@@ -1015,7 +1215,8 @@ class App(ctk.CTk):
         svc.listeners.append(self._on_service)
         svc.start()
         self._refresh_footer()
-        self.tray = tray.Tray(self.tray_cmds.put, lambda: self.svc.paused, lambda: bool(shared.WEB["port"]))
+        self.tray = tray.Tray(self.tray_cmds.put, lambda: self.svc.paused, lambda: bool(shared.WEB["port"]),
+                              lambda: local_mail.running())
         self.tray.start()
         self.protocol("WM_DELETE_WINDOW", self._close_button)
         self.after(120, self._poll)
@@ -1043,10 +1244,7 @@ class App(ctk.CTk):
 
     def _maximize(self):
         try:
-            if SYSTEM == "Windows":
-                self.state("zoomed")
-            else:
-                self.attributes("-zoomed", True)
+            self.state("zoomed")
         except tk.TclError:
             pass
 
@@ -1080,7 +1278,8 @@ class App(ctk.CTk):
         self.pause_btn = primary(right, "Pause", 96, self.toggle_pause)
         self.pause_btn.grid(row=0, column=1, padx=(0, 8))
         secondary(right, "Check now", 104, self.check_now).grid(row=0, column=2, padx=(0, 8))
-        secondary(right, "Edit devices", 118, self.open_editor).grid(row=0, column=3, padx=(0, 8))
+        self.devices_btn = secondary(right, "Devices \u25be", 110, self.devices_menu)
+        self.devices_btn.grid(row=0, column=3, padx=(0, 8))
         secondary(right, "Settings", 96, self.open_settings).grid(row=0, column=4, padx=(0, 18))
         self.theme = ctk.CTkSwitch(right, text="Dark", font=font(13), text_color=MUTED, progress_color=ACCENT,
                                    command=self._toggle_theme, width=46)
@@ -1101,8 +1300,9 @@ class App(ctk.CTk):
         self.deep_btn = secondary(tools, "Deep scan  ▾", 120, self.deep_menu)
         self.deep_btn.grid(row=0, column=1, padx=(0, 8))
         secondary(tools, "Scan results", 112, self.open_results).grid(row=0, column=2, padx=(0, 8))
+        secondary(tools, "Mailbox", 92, self.open_mailbox).grid(row=0, column=3, padx=(0, 8))
         self.rules_btn = secondary(tools, "Rules  ▾", 92, self.rules_menu)
-        self.rules_btn.grid(row=0, column=3)
+        self.rules_btn.grid(row=0, column=4)
 
     def _build_banner(self):
         self.banner = ctk.CTkFrame(self, corner_radius=12, fg_color=ACCENT_SOFT, border_width=1, border_color=ACCENT)
@@ -1181,8 +1381,9 @@ class App(ctk.CTk):
         theme = "dark" if self.theme.get() else "light"
         ctk.set_appearance_mode(theme)
         self._style_tree()
-        if self.results_win is not None and self.results_win.winfo_exists():
-            self.results_win.apply_theme()
+        for win in (self.results_win, self.mailbox_win):
+            if win is not None and win.winfo_exists():
+                win.apply_theme()
         try:
             self.svc.save_settings(dict(self.svc.cfg, theme=theme))
         except OSError:
@@ -1348,6 +1549,16 @@ class App(ctk.CTk):
             lines.append(f"Web page: {svc.web_url}")
         elif shared.WEB.get("busy"):
             lines.append(f"Web page: OFF (port {svc.cfg['web_port']} busy)")
+        if local_mail.running():
+            if svc.mailbox_url:
+                ready = mail_web is not None and mail_web.has_password()
+                lines.append(f"Mailbox page: {svc.mailbox_url}" + ("" if ready else " (set its password in Settings)"))
+            elif svc.cfg["mailbox_page"]:
+                lines.append("Mailbox page: OFF (see Mailbox)")
+            else:
+                lines.append("Mailbox: on, this PC only")
+        elif svc.cfg["local_mailbox"]:
+            lines.append("Mailbox: OFF (see Mailbox)")
         if events.JOURNAL is not None:
             state = "not checked yet" if st["ok"] is None else ("OK" if st["ok"] else "PROBLEM")
             lines.append(f"Log integrity: {state} ({events.head()})")
@@ -1402,6 +1613,12 @@ class App(ctk.CTk):
         elif cmd == "web":
             if shared.WEB["port"]:
                 open_path(shared.web_url("localhost"))
+        elif cmd == "mailbox":                  # the mailbox page in the browser; the Mailbox window if the page is off
+            if mail_web is not None and mail_web.STATE["port"]:
+                open_path(mail_web.url("localhost"))
+            elif local_mail.running():
+                self.show_window()
+                self.open_mailbox()
         elif cmd == "pause":
             self.toggle_pause()
         elif cmd == "quit":
@@ -1447,6 +1664,62 @@ class App(ctk.CTk):
             self.editor.focus_force()
             return
         self.editor = DeviceEditor(self, self.devices, self.save_devices)
+
+    def devices_menu(self):
+        popup_menu(self, self.devices_btn, [
+            (f"{len(self.devices)} of {MAX_DEVICES} devices", None),
+            None,
+            ("Edit devices...", self.open_editor),
+            ("Upload device list (CSV)...", self.upload_devices),
+            ("Empty device list...", self.empty_devices),
+            None,
+            ("Open device backups folder", self.open_device_backups),
+        ])
+
+    def upload_devices(self):
+        path = filedialog.askopenfilename(parent=self, title="Upload device list (CSV file)",
+                                          filetypes=[("CSV file", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        if not messagebox.askyesno("Replace the device list?",
+                                   f"The devices in {os.path.basename(path)} will REPLACE all "
+                                   f"{len(self.devices)} current devices.\n\n"
+                                   "A copy of the current list is saved first.\n\nContinue?",
+                                   icon="warning", parent=self):
+            return
+        problems, saved = self.svc.upload_devices(path)
+        if problems:
+            shown = "\n".join(problems[:12]) + (f"\n...and {len(problems) - 12} more." if len(problems) > 12 else "")
+            messagebox.showerror("Device list not uploaded",
+                                 f"Nothing was changed. Fix these lines and upload again:\n\n{shown}", parent=self)
+            return
+        changed = bool(self.svc.devices)
+        if changed and not self.svc.has_consent() and not self.consent_asked:
+            self.after(400, self._ask_scan_permission)
+        messagebox.showinfo("Device list replaced",
+                            f"{len(self.svc.devices)} devices are monitored now.\n\n"
+                            f"The previous list was saved in:\n{saved or '(there was no previous list)'}", parent=self)
+
+    def empty_devices(self):
+        if not self.devices:
+            self._alert("The device list is already empty.", 6, error=False)
+            return
+        if not messagebox.askyesno("Empty the device list?",
+                                   f"All {len(self.devices)} devices will be removed and NOTHING will be monitored "
+                                   "until you add devices again.\n\n"
+                                   "A copy of the current list is saved first, so you can upload it again later.\n\n"
+                                   "Empty the device list?", icon="warning", default="no", parent=self):
+            return
+        problem, saved = self.svc.empty_devices()
+        if problem:
+            self._alert(problem)
+            return
+        messagebox.showinfo("Device list emptied", f"The previous list was saved in:\n{saved}", parent=self)
+
+    def open_device_backups(self):
+        os.makedirs(devices_io.BACKUP_DIR, exist_ok=True)
+        if not open_path(devices_io.BACKUP_DIR):
+            self._alert(f"The device backups are in {devices_io.BACKUP_DIR}", 10, error=False)
 
     def open_settings(self):
         SettingsDialog(self, self)
@@ -1509,6 +1782,13 @@ class App(ctk.CTk):
             self.results_win.focus_force()
             return
         self.results_win = ResultsWindow(self, self, select)
+
+    def open_mailbox(self):
+        if self.mailbox_win is not None and self.mailbox_win.winfo_exists():
+            self.mailbox_win.fill()
+            self.mailbox_win.focus_force()
+            return
+        self.mailbox_win = MailboxDialog(self)
 
     def accept_baseline(self, name, kind):
         self.svc.accept_baseline(name, kind)

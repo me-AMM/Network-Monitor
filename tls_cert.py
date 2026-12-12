@@ -48,8 +48,6 @@ def ensure_certificate(cert_path, key_path, days=825):
         f.write(key.private_bytes(serialization.Encoding.PEM,
                                   serialization.PrivateFormat.PKCS8,
                                   serialization.NoEncryption()))
-    if os.name != "nt":
-        os.chmod(key_path, 0o600)
     with open(cert_path, "wb") as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
 

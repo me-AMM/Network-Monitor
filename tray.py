@@ -1,33 +1,25 @@
-"""System tray icon (needs:  pip install pystray pillow - build.bat and install.sh do this).
+"""System tray icon (needs:  pip install pystray pillow - build.bat does this).
 
-Menu: Open window, Open web page, Pause / Resume, Quit.
+Menu: Open window, Open web page, Open mailbox, Pause / Resume, Quit.
 The icon (an eye watching the network) is blue while there is no open incident and turns red while there is one.
 
 pystray calls the menu functions from its own thread, so they only hand a command to the window
 (on_command), and the window carries it out from its own thread.
-
-Where it works:
-  Windows          always.
-  Linux            KDE, XFCE, Cinnamon and MATE show it. GNOME shows nothing unless the "AppIndicator" extension
-                   is installed. A program started with sudo often cannot reach the desktop's tray, so the
-                   icon may be missing there (see README: "run as your own user with setcap").
-  macOS            not supported here (the tray must run on the main thread, which the window uses).
 """
-import platform, threading
+import threading
 
 try:
     from PIL import Image, ImageDraw
     import pystray
-except Exception:                      # not installed, or no display to attach to
+except Exception:                      # not installed
     pystray = None
 
-SYSTEM = platform.system()
 NORMAL = (59, 130, 246)       # top of the blue tile  (#3B82F6)
 ALERT = (239, 68, 68)         # top of the red tile   (#EF4444)
 
 
 def available():
-    return pystray is not None and SYSTEM in ("Windows", "Linux")
+    return pystray is not None
 
 
 DARK_NORMAL = (29, 78, 216)   # bottom of the blue tile (#1D4ED8)
@@ -129,10 +121,6 @@ def make_icon(alert=False, size=64):
 TRAY_SIZE = 32          # the simple eye drawing; Windows shrinks it to 16 or 24 px without losing detail
 
 
-def save_icon(path, size=256):
-    make_icon(False, size).save(path)
-
-
 def save_ico(path):
     """The program icon for Windows (.exe, shortcut, title bar): one file with every size Windows asks for,
     each drawn at its own size (so 16 to 24 px get the simpler drawing)."""
@@ -142,11 +130,13 @@ def save_ico(path):
 
 
 class Tray:
-    def __init__(self, on_command, is_paused, web_running):
-        """on_command(name) gets "open", "web", "pause" or "quit". is_paused() and web_running() say how to draw the menu."""
+    def __init__(self, on_command, is_paused, web_running, mailbox_running=lambda: False):
+        """on_command(name) gets "open", "web", "mailbox", "pause" or "quit". is_paused(), web_running() and
+        mailbox_running() say how to draw the menu."""
         self.on_command = on_command
         self.is_paused = is_paused
         self.web_running = web_running
+        self.mailbox_running = mailbox_running
         self.icon = None
         self.count = 0
 
@@ -155,6 +145,7 @@ class Tray:
         return pystray.Menu(
             item("Open window", lambda: self.on_command("open"), default=True),
             item("Open web page", lambda: self.on_command("web"), enabled=lambda _: bool(self.web_running())),
+            item("Open mailbox", lambda: self.on_command("mailbox"), enabled=lambda _: bool(self.mailbox_running())),
             item(lambda _: "Resume monitoring" if self.is_paused() else "Pause monitoring", lambda: self.on_command("pause")),
             pystray.Menu.SEPARATOR,
             item("Quit", lambda: self.on_command("quit")),
@@ -182,8 +173,8 @@ class Tray:
         try:
             icon.run()
         except Exception:
-            # the desktop gave no tray (for example no D-Bus session for a program started as root):
-            # forget the icon, so the close button really closes instead of hiding a window nobody can bring back
+            # the tray could not be shown: forget the icon, so the close button really closes
+            # instead of hiding a window nobody can bring back
             if self.icon is icon:
                 self.icon = None
 

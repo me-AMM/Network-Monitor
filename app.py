@@ -1,24 +1,26 @@
-"""Network Monitor, Project 76 (version 4).
+"""Network Monitor, Project 76 (version 4). Runs on Windows only.
 
-Desktop window:        python app.py              (Windows: start.bat, Linux: ./run.sh or the menu launcher)
+Desktop window:        python app.py              (or start.bat, or the "Network Monitor" desktop shortcut)
 Start in the tray:     python app.py --tray       (the window stays hidden until you open it from the tray icon)
-Server, no screen:     python app.py --headless   (web page only; Linux starts like this when there is no screen)
+Without a window:      python app.py --headless   (pings, quick scans and the web page only)
 Test the email:        python app.py --test-email
 Allow scans:           python app.py --headless --allow-scans   (the one-time scan permission, for a server)
 Web passwords:         python app.py --set-password admin       (or viewer; handy on a server without a screen)
+Mailbox password:      python app.py --set-password mailbox     (the separate mailbox page, port 1725)
 HTTPS certificate:     python app.py --show-fingerprint         (compare it with the browser's certificate details)
                        python app.py --new-certificate          (after the PC got a new IP address)
 
 Only one copy runs per program folder (a second start shows a message and exits with code 3).
 
-Windows: build.bat installs everything. Linux (Ubuntu, Kali, Debian): ./install.sh  (see README.txt).
+build.bat installs everything (see README.md).
 """
 import argparse, os, platform, queue, signal, sys, time
 
-import events, mailer, monitor, scanner, settings, shared
-from single_instance import AlreadyRunning, SingleInstance
+if platform.system() != "Windows":
+    sys.exit("Network Monitor runs on Windows only.")
 
-SYSTEM = platform.system()
+import events, local_mail, mailer, monitor, scanner, settings, shared      # noqa: E402
+from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
 
 
 def say(text=""):
@@ -33,11 +35,42 @@ def parse_args():
     p.add_argument("--allow-scans", action="store_true",
                    help="give the one-time permission to scan (only for devices you own or may test)")
     p.add_argument("--test-email", action="store_true", help="send a test email with the settings in settings.json")
-    p.add_argument("--set-password", choices=["admin", "viewer"], metavar="admin|viewer",
-                   help="set the web page password for admin or viewer, then exit")
+    p.add_argument("--set-password", choices=["admin", "viewer", "mailbox"], metavar="admin|viewer|mailbox",
+                   help="set the web page password for admin or viewer, or the mailbox page password, then exit")
     p.add_argument("--show-fingerprint", action="store_true", help="print the HTTPS certificate fingerprint, then exit")
     p.add_argument("--new-certificate", action="store_true", help="make a new HTTPS certificate, then exit")
+    p.add_argument("--check-build", metavar="FILE", help=argparse.SUPPRESS)   # used by build.bat only
     return p.parse_args()
+
+
+def check_build(out_file):
+    """Load every part that only fails inside a packaged exe (native DLLs, hidden imports) and
+    write OK or the error to out_file. build.bat runs this on the new exe, so a bundle that is
+    missing a DLL fails the build instead of shipping a web page that cannot start."""
+    import tempfile, traceback
+    steps = [
+        ("HTTPS certificate (cryptography)", lambda d: __import__("tls_cert").ensure_certificate(
+            os.path.join(d, "c.pem"), os.path.join(d, "k.pem"))),
+        ("TLS for the web pages (cheroot)", lambda d: __import__("cheroot.ssl.builtin")),
+        ("web page (Flask)", lambda d: __import__("web")),
+        ("mailbox page", lambda d: __import__("mail_web")),
+        ("mail server (aiosmtpd)", lambda d: __import__("aiosmtpd.controller")),
+        ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
+        ("tray icon (pystray)", lambda d: __import__("pystray._win32")),
+        ("window (customtkinter)", lambda d: __import__("customtkinter")),
+    ]
+    lines, ok = [], True
+    with tempfile.TemporaryDirectory() as d:
+        for name, step in steps:
+            try:
+                step(d)
+                lines.append(f"ok    {name}")
+            except BaseException:
+                ok = False
+                lines.append(f"FAIL  {name}\n{traceback.format_exc()}")
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(("OK\n" if ok else "FAILED\n") + "\n".join(lines) + "\n")
+    return 0 if ok else 1
 
 
 _instance_lock = None          # module level: the lock must stay alive for the whole run (NM-SEC-01)
@@ -73,29 +106,30 @@ def already_running_message(headless):
 def set_password(who):
     import getpass
     try:
-        import web
+        page = __import__("mail_web" if who == "mailbox" else "web")
     except Exception as e:
-        say(f"The web page is not available ({e}). Run install.sh or build.bat first.")
+        say(f"The {'mailbox' if who == 'mailbox' else 'web'} page is not available ({e}). Run build.bat first.")
         return 1
-    pw = getpass.getpass(f"New web password for {who}: ")
-    if len(pw) < web.MIN_PASSWORD:
-        say(f"Use at least {web.MIN_PASSWORD} characters. Nothing was changed.")
+    pw = getpass.getpass("New mailbox password: " if who == "mailbox" else f"New web password for {who}: ")
+    if len(pw) < page.MIN_PASSWORD:
+        say(f"Use at least {page.MIN_PASSWORD} characters. Nothing was changed.")
         return 1
     if getpass.getpass("Type it again: ") != pw:
         say("The two passwords do not match. Nothing was changed.")
         return 1
-    web.save_user(who, pw, who)
+    if who == "mailbox":
+        page.save_password(pw)
+    else:
+        page.save_user(who, pw, who)
     if take_lock():                     # only when the app is not running: the journal has one writer
         events.init(monitor.BASE_DIR, monitor.get_all_incidents)
         events.audit("PASSWORD_CHANGED", f"cli:{getpass.getuser()}", "command line", target=who)
-    say(f"The {who} password was saved. Sign in on the web page with the user name {who}.")
+    if who == "mailbox":
+        say("The mailbox password was saved. Other devices sign in to the mailbox page with it (port "
+            f"{settings.load()['mailbox_page_port']}).")
+    else:
+        say(f"The {who} password was saved. Sign in on the web page with the user name {who}.")
     return 0
-
-
-def has_display():
-    if SYSTEM != "Linux":
-        return True
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def run_headless(svc, allow_scans):
@@ -136,7 +170,7 @@ def run_headless(svc, allow_scans):
             say("  HTTPS is off:   the web page is viewer-only for other computers (turn on web_https in settings.json)")
         if shared.WEB["first_run"]:
             say(f"  First run:      open {shared.web_url('localhost')} ON THIS COMPUTER to set the admin password.")
-            say("                  Or set it from this terminal:  ./run.sh --set-password admin")
+            say("                  Or set it from this terminal:  python app.py --set-password admin")
     else:
         say(f"  Web page:       not running. {shared.WEB['error']}")
         if shared.WEB.get("busy"):
@@ -151,8 +185,30 @@ def run_headless(svc, allow_scans):
         problem = mailer.problem_with(svc.cfg)
         say(f"  Email alerts:   to {svc.cfg['mail_to']}" if not problem else f"  Email alerts:   ON, but {problem}")
     else:
-        say("  Email alerts:   off (see README: settings.json)")
-    say(f"  nmap: {yes(scanner.find_nmap())}   full scan rights (root or setcap): {yes(scanner.is_admin())}")
+        say("  Email alerts:   off (see docs/USER_GUIDE.txt: settings.json)")
+    if not svc.cfg["local_mailbox"]:
+        say("  Local mailbox:  off (local_mailbox in settings.json)")
+    elif local_mail.running():
+        say(f"  Local mailbox:  mail server on {local_mail.address()} (this PC only). Every alert is kept there,")
+        say("                  as .eml files in the mailbox folder.")
+        if svc.mailbox_url:
+            say(f"  Mailbox page:   {svc.mailbox_url}   (its own password, separate from the web page)")
+            import mail_web
+            if not mail_web.has_password():
+                say("                  Set its password first:  python app.py --set-password mailbox")
+        elif svc.cfg["mailbox_page"]:
+            say(f"  Mailbox page:   {(service.mail_web.STATE['error'] if service.mail_web else service.MAIL_WEB_ERROR) or 'not running'}")
+        else:
+            say("  Mailbox page:   off (mailbox_page in settings.json)")
+    else:
+        say(f"  Local mailbox:  {local_mail.STATE['error']}")
+    if shared.WEB["port"] and svc.cfg["admin_login_code"]:
+        if local_mail.running():
+            say("  Admin sign-in:  password, then a one-time code sent to the local mailbox")
+        else:
+            say("  Admin sign-in:  NOT possible on the web page: its one-time code needs the local mailbox.")
+            say("                  Switch on local_mailbox in settings.json, or admin_login_code off.")
+    say(f"  nmap: {yes(scanner.find_nmap())}   full scan rights (Administrator): {yes(scanner.is_admin())}")
     say(f"  Files are saved in {monitor.BASE_DIR}")
     if events.JOURNAL is not None:
         say(f"  Tamper-evident log: {events.head()}  (checked at start and every hour)")
@@ -177,6 +233,8 @@ def main():
     if sys.stderr is None:          # the windowed .exe has no console: give libraries a place to write to
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
     args = parse_args()
+    if args.check_build:
+        return check_build(args.check_build)
     cfg = settings.load()
     if args.set_password:
         return set_password(args.set_password)
@@ -195,7 +253,7 @@ def main():
             say(f"SHA-256 {fp}" if fp else "There is no certificate yet. It is made the first time the web page starts with HTTPS.")
         return 0
 
-    headless = args.headless or not has_display()
+    headless = args.headless
     if not take_lock():                     # one running copy per folder (security task NM-SEC-01)
         already_running_message(headless)
         return 3
@@ -213,17 +271,16 @@ def main():
             import gui
         except ImportError as e:
             say(f"The desktop window is not available ({e}). Starting without a window.")
-            say("For the window install customtkinter (and python3-tk on Linux): run install.sh or build.bat.")
+            say("For the window install customtkinter: run build.bat.")
             headless = True
     svc = service.Service(cfg)
     if headless:
         return run_headless(svc, args.allow_scans)
-    if SYSTEM == "Windows":       # its own taskbar button and icon, not grouped under Python
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Project76.NetworkMonitor")
-        except Exception:
-            pass
+    try:                          # its own taskbar button and icon, not grouped under Python
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Project76.NetworkMonitor")
+    except Exception:
+        pass
     if args.allow_scans and not svc.has_consent():
         svc.give_consent("--allow-scans on the command line")
     try:

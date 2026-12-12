@@ -1,47 +1,66 @@
 NETWORK MONITOR (version 4)
-Runs on Windows and on Linux (Ubuntu, Kali, Debian), with a window or without one (server).
+Runs on Windows, with a window or without one (server mode).
 
-SETUP ON WINDOWS (once)
-1. Double-click build.bat and say Yes to the Administrator question.
-   It installs Python (if missing), the Python packages and nmap, opens the web page port (1717)
-   for your own network only, and puts a "Network Monitor" shortcut on the desktop.
-2. Start the app with that shortcut (it runs as Administrator so operating-system detection works).
-3. Optional: double-click build_exe.bat to make NetworkMonitor.exe: one file with the app icon that you start
-   with a double-click (it asks for Administrator rights, like start.bat). It also puts a "Network Monitor"
-   shortcut with the icon on the desktop. Keep NetworkMonitor.exe in this folder: your devices, incidents,
-   settings, rules.csv and the logs stay next to it. nmap is not inside the .exe (build.bat installs it).
-   After changing the code, run build_exe.bat again (quit the app first).
-   Windows may warn about a new program from an unknown publisher (the .exe is not signed): choose
+INSTALL WITH ONE COMMAND (from GitHub)
+Open PowerShell (no need to run it as Administrator) and paste:
+    irm https://raw.githubusercontent.com/me-AMM/Network-Monitor/main/install.ps1 | iex
+It downloads NetworkMonitor-Setup.exe from the project's GitHub Release, checks its SHA-256 against the value
+written in install.ps1 (and refuses to run a file that does not match), asks for Administrator rights, runs
+the setup below, and deletes the downloaded file at the end, also when something failed. Nothing is built on
+your PC and no source code is left on it.
+
+INSTALL IT (what most people do)
+1. Double-click NetworkMonitor-Setup.exe and say Yes to the Administrator question.
+   It installs the whole app as one program (Python is included), makes a Start-menu and desktop shortcut,
+   and opens the web page port (1717) and the mailbox page port (1725) for your own network only.
+   When nmap is missing it offers to install it from the official source (nmap.org, needs internet); the Nmap
+   and Npcap installers then ask a few questions. Nmap is not inside the setup: its Npcap driver may not be
+   given away inside other programs under its free license.
+   PROTECTED FILES (always on): after installing, only an administrator can change, add or delete anything in
+   the program folder (the program, settings, devices, incidents, journal, mailbox, certificate and password
+   files). The app itself still saves its data because it always runs as Administrator. This holds for any
+   install folder you choose. Other users can still read and run the program (Windows needs that to start
+   it from a shortcut). If the protection cannot be applied, the setup says so in a red warning.
+   "Start Network Monitor in the tray when I log in" makes a scheduled task that starts it as Administrator
+   without a prompt (Windows blocks programs that need Administrator rights in the Startup folder).
+   Windows may warn about a program from an unknown publisher (the setup is not signed): choose
    More info > Run anyway.
-4. Optional: double-click autostart.bat to start the app hidden in the tray every time you log in
-   (it uses NetworkMonitor.exe when it exists; autostart.bat off  turns it off again).
+   Check the protection: sign in as a standard (non-admin) user and try to save a change to a file in the
+   program folder: Windows answers "Access is denied". As an administrator, see who may do what with
+     icacls "C:\Program Files\Network Monitor"
+   (only Administrators and SYSTEM have F = full control; Users have RX = read and run).
+2. Start the app with the "Network Monitor" shortcut (it asks for Administrator rights so nmap can detect
+   operating systems and MAC addresses). Your devices, incidents, settings and logs are kept in the install
+   folder, next to the program.
+3. To remove it: Settings > Apps, or the "Uninstall Network Monitor" Start-menu entry. (It leaves your data
+   folder behind; an administrator can delete it.)
 
-SETUP ON LINUX (once)
-Open a terminal in this folder and run, as your normal user (it asks for your password when it needs sudo):
-    chmod +x install.sh run.sh launch-gui.sh
-    ./install.sh                 desktop: the window, the tray icon and "Network Monitor" in the applications menu
-    ./install.sh --server        a server without a screen: web page only
-Extra options (they can be combined):
-    --setcap      let nmap scan fully without root. The app then runs as your own user: no password at start,
-                  and the tray icon works. Note: every user of this computer can then run nmap with raw-network
-                  rights, so only use it on a computer that only you use. Undo with  ./install.sh --unsetcap
-    --service     run the monitor in the background as a system service that starts with the computer
-                  (no window; see it with  systemctl status netmon  and  journalctl -u netmon -f)
-    --autostart   desktop: start the app hidden in the tray when you log in (use it together with --setcap)
-    --firewall    when the ufw firewall is on, open the web page ports for your own networks
-Start it:
-    the "Network Monitor" launcher (asks for the admin password unless you used --setcap), or
-    sudo ./run.sh                window          sudo ./run.sh --tray        hidden in the tray
-    sudo ./run.sh --headless     no window (this is also what happens when there is no screen)
-On a server the first start needs two things you would otherwise do in the window:
-    sudo ./run.sh --set-password admin           the web page admin password (also: viewer)
-    sudo ./run.sh --headless --allow-scans       the one-time permission to scan (only devices you own or may test)
+BUILD THE SETUP FILE (developers only, on a Windows PC) - ONE FILE: build.bat
+Double-click build.bat and say Yes to the Administrator question. It does everything, in five steps:
+  1. Python 3.13, 3.12 or 3.11 (3.13 is installed with winget if none of them is there; a newer Python such
+     as 3.15 is left alone and not used: PyInstaller cannot yet pack everything it needs)
+                                                        2. the Python packages and PyInstaller
+  3. NetworkMonitor.exe (the whole app in one file)     4. Inno Setup 6 (installed with winget if missing)
+  5. NetworkMonitor-Setup.exe (the one file you give to people)
+  6. install.ps1 gets the new setup file's version and SHA-256 (pin_release.ps1), so the one-command
+     install only runs this exact file
+To publish a version: push the code (with the updated install.ps1), then on GitHub make a Release with the
+tag v<version> (for example v4.1.0) and attach NetworkMonitor-Setup.exe and NetworkMonitor-Setup.exe.sha256.
+Until the Release exists, the one-command install downloads nothing; if install.ps1 and the Release do not
+match, it refuses to install.
+Step 3 ends by starting the new exe once in a check mode that loads its HTTPS, web page, mail server and tray
+parts; if any part does not load, the exe is deleted and the build stops with the error.
+At the end it asks whether to install Network Monitor on this PC. If a step fails it says which one and why.
+After changing the code, quit the app and run build.bat again.
+To run straight from the source without installing: start.bat (or  python app.py , see the end of this file).
+
+WITHOUT A WINDOW (server mode)
+Open a Command Prompt as Administrator in this folder and run:
+    python app.py --headless                     pings, quick scans and the web page, no window (Ctrl+C stops it)
+The first start without a window needs two things you would otherwise do in the window:
+    python app.py --set-password admin           the web page admin password (also: viewer)
+    python app.py --headless --allow-scans       the one-time permission to scan (only devices you own or may test)
 Then add the devices on the web page (Edit devices). Deep scans and baselines are started from the window.
-Notes for Linux:
-- Start it with sudo (or use --setcap) so nmap can see MAC addresses and the operating system.
-- GNOME shows tray icons only with the AppIndicator extension (sudo apt install gnome-shell-extension-appindicator).
-  KDE, XFCE, Cinnamon and MATE show them. A program started with sudo often cannot reach the tray; --setcap fixes that.
-- If you start it with sudo, its files belong to root. Keep using sudo, or run  sudo chown -R $USER .  first.
 
 UPGRADING FROM VERSION 1
 - Close the old app. Copy these from the old folder into this one (the ones that exist):
@@ -54,9 +73,12 @@ FIRST RUN
 - With no devices yet, the app offers "Find devices": tick the devices you want to monitor.
 - The app asks once for permission to scan. Only say Yes for devices and networks you own or have
   written permission to test. Until you say Yes, no scans run.
-- Open https://localhost:1717 on the same PC and set the web admin password.
+- Open https://localhost:1717 on the same PC and set the web admin password. From then on, every admin sign-in
+  on the web page also asks for a one-time code from the Mailbox (see SECURITY).
 - Other PCs on your network open https://<this-pc-ip>:1717 (the address is shown at the bottom of the window).
   Admin password: Passwords page. Create a "viewer" password there for read-only users.
+- Set the mailbox password (Settings > Local mailbox > "Set mailbox password...") so other devices can read the
+  alert emails on the mailbox page, https://<this-pc-ip>:1725 (see LOCAL MAILBOX).
 - The browser warns once ("connection is not private") because the app makes its own certificate. Open the
   certificate details in the browser and compare its SHA-256 fingerprint with Settings > Web page (server:
   python app.py --show-fingerprint). Continue only if they match.
@@ -73,27 +95,62 @@ WHAT THE APP DOES BY ITSELF
 
 RUNNING IN THE BACKGROUND (TRAY)
 - While the app runs, an icon sits in the tray next to the clock: blue when there is no open incident, red
-  while there is one. Its menu: Open window, Open web page, Pause / Resume, Quit.
+  while there is one. Its menu: Open window, Open web page, Open mailbox, Pause / Resume, Quit.
+  Open mailbox opens the mailbox page in the browser (or the Mailbox window when the page is switched off);
+  it is greyed out while the built-in mail server is off. Web pages open in the browser as your normal
+  user, not as Administrator.
 - Closing the window keeps the monitor running in the tray (Settings > Running in the background).
-  Choose Quit in the tray menu to stop it. On Linux this is off at first, because a hidden window with no
-  visible tray icon could not be brought back; switch it on in Settings once you can see the icon.
+  Choose Quit in the tray menu to stop it.
 - While the window is hidden, a short message next to the icon tells you about every new incident.
 
 EMAIL ALERTS
 - Settings > Email alerts: tick "Send email alerts" and fill in the mail server, port and security (STARTTLS for
   port 587, SSL for port 465), user name, password, From and "Send to" (several addresses with commas).
   "Send test email" checks the settings before you save. Gmail and Outlook need an app password.
+  Outside email is only for a real mail server (smtp.gmail.com, your school's or company's server). The
+  built-in mailbox already gets every alert, so leave "Send email alerts" off if that is all you need.
+  Settings refuses a mail server written with its port ("127.0.0.1:1725": the port goes in the Port box)
+  and refuses this PC's own mailbox, mailbox page or web page port.
 - An email is sent for every new incident and for a device that seems to have moved. Incidents that happen
   within about 20 seconds of each other are sent as ONE email. "Also send an email when an incident is
   resolved" adds the recoveries.
 - If an email cannot be sent, the app tries once more after 30 seconds and then shows the reason.
-- On a server without a window, put the same values in settings.json (stop the monitor first):
+- Without a window (server mode), put the same values in settings.json (stop the monitor first):
       "email_enabled": true, "smtp_host": "smtp.gmail.com", "smtp_port": 587, "smtp_security": "starttls",
       "smtp_user": "me@gmail.com", "smtp_password": "", "mail_from": "", "mail_to": "me@gmail.com, team@example.com"
-  and test it with:  ./run.sh --test-email   (Windows: python app.py --test-email)
+  and test it with:  python app.py --test-email
   To keep the password out of the file, leave smtp_password empty and set the NETMON_SMTP_PASSWORD environment
-  variable (for the Linux service: the Environment= line in /etc/systemd/system/netmon.service).
-- settings.json holds the mail password. On Linux only its owner can read it.
+  variable for the Windows user that runs the app.
+- settings.json holds the mail password, so keep the program folder private.
+
+LOCAL MAILBOX (built-in mail server)
+- The app starts its own small mail server every time it starts. Every alert email (each new incident, a
+  device that seems to have moved, and the log anchor) is delivered to it and kept in the local mailbox, even
+  when "Send email alerts" is off. No mail account and no internet connection are needed.
+- On this PC: the Mailbox button in the window. "Send test message" there checks that it works.
+- On other devices (laptops, phones, the judges' PCs): the MAILBOX PAGE, https://<this-pc-ip>:1725 (the address
+  is shown at the bottom of the window). It is separate from the monitoring web page: its own address and its
+  own MAILBOX PASSWORD. Set that password once in Settings > Local mailbox > "Set mailbox password..." (or
+  python app.py --set-password mailbox, or open https://localhost:1725 on this PC). Give it to everyone who
+  should read the alerts; they do not need the web page's admin or viewer password, and the mailbox password
+  does not open the web page. Each message can be downloaded as an .eml file, which mail programs such as
+  Outlook or Thunderbird open.
+- The messages are the .eml files in the mailbox\ folder. The newest 1,000 are kept.
+- With "Send email alerts" on as well, every alert goes to the local mailbox AND to the addresses in "Send to".
+- Safety: the mail server listens on this PC only (127.0.0.1, port 2525), so no other PC can connect to it.
+  It only accepts mail from the app itself (it asks for a password, a random secret made at every start and
+  never saved), only for its own mailbox (it never passes mail on to anyone), and at most 1 MB per message.
+- The mailbox page uses HTTPS only, with the same certificate as the web page (compare the same fingerprint).
+  5 wrong passwords lock a device out for 5 minutes. A session ends after 30 minutes without a click, after
+  8 hours, when the mailbox password changes and when the app restarts. It is read-only: nothing can be changed
+  or deleted from it. Sign-ins, failures, lockouts and downloads are written to the tamper-evident log.
+- Settings > Local mailbox: switch the mail server or the mailbox page off, change their ports (each port must
+  be different from the others), and choose whether the page listens on all networks or this PC only (applied
+  after a restart). The setup opens port 1725 in the firewall for your own network only; after choosing another
+  port, open that one instead. If a port is used by another program, that part stays off and the app says so;
+  it never moves to another port.
+- Without a window (server mode): "local_mailbox", "local_mail_port", "mailbox_page", "mailbox_page_port" and
+  "mailbox_page_bind" in settings.json. The start message shows the mailbox page address.
 
 SECURITY (version 4)
 - One copy only: starting the app while it already runs shows "Network Monitor is already running" and stops
@@ -104,11 +161,21 @@ SECURITY (version 4)
   Admin pages and admin sign-in need HTTPS, except on this PC itself (localhost). With HTTPS turned off, other
   PCs get the viewer pages only. Admins are signed out after 15 minutes without a click; every session ends
   after 8 hours, and all sessions of a user end when that user's password changes.
+- Two-step admin sign-in: after the right admin password, the web page asks for a 6-digit SIGN-IN CODE. The app
+  sends it to its local mailbox: read it in the Mailbox window on this PC, or on the mailbox page
+  (https://<this-pc-ip>:1725, mailbox password). The code works once, for 5 minutes, only in the browser that
+  typed the password; a new sign-in replaces the older code; at most one code every 30 seconds. Wrong codes
+  count like wrong passwords: 5 lock that address out for 5 minutes. The email names the address that typed
+  the password: if it was not you, change the admin password. Viewers sign in with their password only.
+  While the local mailbox is off, admins cannot sign in to the web page (the desktop app always works).
+  Settings > Web page > "Admins also type a one-time code..." switches it off or on (applied at once;
+  settings.json: admin_login_code). Whoever has the mailbox password can read the codes, but a code is
+  useless without the admin password.
 - Spreadsheet formulas: every CSV file the app writes (incidents, archive, exports, logs, devices) turns a cell
   that starts with = + - @ into plain text, so a device name or scan text can never run as a formula in Excel.
 - Tamper-evident log: every incident change and every admin action (logins, device edits, rules, Accept as
   normal, settings, exports, pause) is written to journal\events.jsonl. Each line is chained to the one before
-  it with a secret key (kept in Windows Credential Manager / the Linux keyring). The log and the incident files
+  it with a secret key (kept in Windows Credential Manager). The log and the incident files
   are checked at start and every hour; a change made outside the app opens a High "Log integrity problem"
   incident. Alert emails carry a "Log anchor": keep them, and paste one into Settings > Tamper-evident log to
   prove later that the log was not rewritten. This detects tampering; it cannot stop someone with full
@@ -119,17 +186,27 @@ WEB PAGE AND DASHBOARD
 - Admins also get: Dashboard (incidents in the last 7 days compared with the 7 days before, a bar per day,
   counts by problem type, severity and device), one dashboard per device (click a device name: 7 or 30 days,
   time without a ping answer), Scan details, Incidents with Export CSV, Edit devices, Passwords, and the
-  question about a device that moved. The pages refresh every 10 seconds.
+  question about a device that moved. The alert emails are not on the web page: they have their own mailbox
+  page (see LOCAL MAILBOX). The pages refresh every 10 seconds.
 
 THE MAIN WINDOW
 - The device table shows each device's status, last check, open incidents, scan risk and last scan
   (Quick or Deep, and how long ago). Click the box in the first column to tick a device.
   Double-click a device to see its scan results.
 - Find devices   looks for devices on this PC's network (a /24) and suggests which ones to monitor.
+- Devices        Edit devices... (type them in), Upload device list (CSV)... and Empty device list...
+                 Upload: pick a CSV file whose first line is  device_name,ip_address  (one device per line,
+                 up to 50). It REPLACES the whole current list. Every line is checked first (name, IPv4
+                 address, no name twice, no = + - @ at the start of a cell); if any line is wrong nothing is
+                 changed and all the wrong lines are listed. Empty: removes every device, so nothing is
+                 monitored until you add devices again. Both ask first, save a copy of the current list in
+                 backups\devices, and are written to the tamper-evident log (DEVICES_UPLOADED,
+                 DEVICES_UPLOAD_REJECTED, DEVICES_EMPTIED). Only in the desktop window, not the web page.
 - Deep scan      all devices, the ticked devices, or the one device you clicked.
 - Scan results   plain-English explanation per device, top findings first ("Show all findings" for the rest).
                  A Deep scan result replaces the Quick one on screen; the switch shows the other one.
                  "Accept as normal" saves that scan as the device's normal state (its baseline).
+- Mailbox        the alert emails kept by the built-in mail server (see LOCAL MAILBOX above).
 - Rules          upload or restore the risky ports list (see RULES below).
 - Export CSV     saves all incidents, including archived ones, as a spreadsheet file.
 
@@ -171,6 +248,8 @@ RULES (known risky services and ports covered)
 
 FILES AND LOGS
 - devices.csv            the devices (name, IP address)
+- backups\devices\       a copy of devices.csv from before every Upload device list or Empty device list
+                         (newest 20 kept); upload a copy again to get that list back
 - incident_reports.csv   open and recent incidents (kept forever; the app keeps a copy in memory)
 - incident_archive.csv   resolved incidents older than 90 days are moved here once a day
 - monitor_log.txt        today's status log: only changes, plus a short summary every hour
@@ -182,8 +261,11 @@ FILES AND LOGS
 - journal\events.jsonl   the tamper-evident log of incidents and admin actions (do not edit it)
 - web_cert.pem, web_key.pem   the HTTPS certificate and its private key (made on first start)
 - networkmonitor.lock    used to allow only one running copy (safe to ignore)
-- settings.json          tray, theme, email and web page settings
-- NetworkMonitor.exe     the program in one file (made by build_exe.bat); netmon.ico / netmon.png are its icon
+- mailbox\               the alert emails of the built-in mail server, one .eml file per message
+- mailbox_password.json  the mailbox page password (only its hash; never share the file)
+- settings.json          tray, theme, email, local mailbox and web page settings
+- NetworkMonitor.exe     the whole program in one file (made by build.bat, installed by the setup); netmon.ico is its icon
+- NetworkMonitor-Setup.exe  the one setup file people run to install it (made by build.bat)
 
 FILES YOU CAN EDIT
 - rules.csv          what each open port means, its risk and whether it opens an incident (or use Upload rules)
@@ -192,10 +274,13 @@ FILES YOU CAN EDIT
 TESTS AND TOOLS
 - python selftest.py   checks the scan chain using the sample scans (no network needed)
 - python test_v2.py    checks the version 2 features and the dashboards (no network needed)
-- python test_extras.py  checks email alerts, the tray, settings, server mode and the Linux parts (no network needed)
+- python test_extras.py  checks email alerts, the tray, settings, server mode and the Windows parts (ping, arp -a)
+                         (no network needed)
 - python test_security.py  checks the version 4 security changes: one copy, one port, HTTPS, sessions, CSV formulas,
                            the tamper-evident log (no network needed)
-  (on Linux use .venv/bin/python instead of python)
+- python test_mailbox.py   checks the built-in mail server and the mailbox page: only the app can deliver, no
+                           relaying, size limit, busy ports, separate sign-in, lockout, time-out (no network needed)
+- python test_devices.py  checks Upload device list and Empty device list (no network needed)
 - python benchmark.py  times quick scans of your own lab devices at 3, 6 and 10 at a time, so you can set
                        MAX_PARALLEL in scanner.py (now 6)
 

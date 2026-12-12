@@ -44,7 +44,7 @@ def main():
     kind = scanner.DEEP if len(sys.argv) > 1 and sys.argv[1].lower() == "deep" else scanner.QUICK
     nmap = scanner.find_nmap()
     if not nmap:
-        print("nmap is not installed. Run build.bat first.")
+        print("nmap is not installed. Install it from https://nmap.org/download first.")
         return
     devices = monitor.load_devices(monitor.CSV_FILE) if os.path.exists(monitor.CSV_FILE) else []
     if not devices:

@@ -1,7 +1,7 @@
 """The secret key of the tamper-evident journal (security task NM-SEC-04).
 
-Kept in Windows Credential Manager or the Linux keyring (the keyring package). A server without a keyring
-falls back to a file that only the program's user can read."""
+Kept in Windows Credential Manager (the keyring package). When Credential Manager cannot be used, it falls back
+to a file in the journal folder."""
 import base64
 import os
 import secrets
@@ -23,14 +23,14 @@ def load_journal_key(fallback_path):
     try:
         if keyring is None:
             raise KeyringError("keyring is not installed")
-        stored = keyring.get_password(SERVICE, NAME)   # Windows Credential Manager / Linux keyring
+        stored = keyring.get_password(SERVICE, NAME)   # Windows Credential Manager
         if stored:
             return base64.b64decode(stored)
         key = secrets.token_bytes(32)
         keyring.set_password(SERVICE, NAME, base64.b64encode(key).decode())
         return key
     except (KeyringError, RuntimeError, OSError):
-        # Headless Linux server without a keyring: file readable only by the app's user
+        # Credential Manager not available (for example the keyring package is missing): a file in the journal folder
         if os.path.exists(fallback_path):
             with open(fallback_path, "rb") as f:
                 return f.read()

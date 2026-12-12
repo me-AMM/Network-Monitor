@@ -1,5 +1,5 @@
 """Finds the devices on the PC's own network (a /24) and suggests which ones to monitor."""
-import ipaddress, os, platform, re, socket, subprocess, time
+import ipaddress, os, re, socket, subprocess, time
 
 import monitor, parser, scanner, explain, shared
 
@@ -21,28 +21,17 @@ def local_ip():
         s.close()
 
 
-NEIGH_RE = re.compile(r"^(\d+\.\d+\.\d+\.\d+)\s.*\slladdr\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+(\w+)", re.M)
-
-
 def _run(cmd):
-    extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if platform.system() == "Windows" else {}
     try:
         return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=10,
-                              stdin=subprocess.DEVNULL, **extra).stdout
+                              stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
 
 def _neighbours():
-    """(ip, mac, kind) from the computer's ARP table. kind is 'dynamic' for an entry it learned from the network.
-    Windows: arp -a. Linux: ip neigh (REACHABLE, STALE, DELAY and PROBE entries count as learned)."""
-    if platform.system() == "Windows":
-        return ARP_RE.findall(_run(["arp", "-a"]))
-    out = []
-    for ip, mac, state in NEIGH_RE.findall(_run(["ip", "-4", "neigh", "show"])):
-        if state.upper() in ("REACHABLE", "STALE", "DELAY", "PROBE"):
-            out.append((ip, mac, "dynamic"))
-    return out
+    """(ip, mac, kind) from the computer's ARP table (arp -a). kind is 'dynamic' for an entry it learned from the network."""
+    return ARP_RE.findall(_run(["arp", "-a"]))
 
 
 def _arp(net):
@@ -72,7 +61,7 @@ def suggest_name(device, taken):
 def discover():
     nmap = scanner.find_nmap()
     if not nmap:
-        raise RuntimeError("nmap is not installed. Run build.bat to install it.")
+        raise RuntimeError("nmap is not installed. Install it from https://nmap.org/download (the setup offers to do this), then try again.")
     net = ipaddress.ip_network(local_ip() + "/24", strict=False)
     me = local_ip()
     os.makedirs(SCAN_DIR, exist_ok=True)
@@ -101,14 +90,11 @@ def discover():
 def local_ips():
     """Every IPv4 address of this PC (all network cards, including VMware ones)."""
     ips = {local_ip()}
-    if platform.system() == "Linux":            # the host name often only gives 127.0.1.1 here
-        ips.update(re.findall(r"\binet (\d+\.\d+\.\d+\.\d+)/", _run(["ip", "-4", "-o", "addr", "show"])))
-    else:
-        try:
-            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-                ips.add(info[4][0])
-        except OSError:
-            pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
     return {ip for ip in ips if not ip.startswith("127.")}
 
 

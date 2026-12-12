@@ -12,9 +12,9 @@ Everything that happens is handed to the listeners on the caller's thread when p
     "new"         [(event, row)]   incidents just opened or resolved (for the tray message)
     "status"      name, ip, before, after     a device's ping status changed
 """
-import csv, ipaddress, os, platform, queue, subprocess, sys, threading, time
+import csv, ipaddress, os, queue, subprocess, sys, threading, time
 
-import csv_safe, discovery, events, mailer, monitor, scanflow, scanner, scheduler, settings, shared
+import csv_safe, devices_io, discovery, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared
 from worker import MonitorWorker
 
 try:
@@ -22,6 +22,11 @@ try:
 except Exception as _err:           # the monitor still works without the web page
     web = None
     shared.WEB["error"] = f"The web page is not available: {_err}"
+try:
+    import mail_web
+except Exception as _err:           # ... and without the mailbox page
+    mail_web = None
+    MAIL_WEB_ERROR = f"The mailbox page is not available: {_err}"
 
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
 INTEGRITY_EVERY = 3600          # seconds between automatic checks of the tamper-evident log
@@ -36,14 +41,20 @@ def plural(n, word):
 
 
 def open_path(path):
-    """Opens a folder or web address with the computer's own program (Explorer, the browser, xdg-open)."""
+    """Opens a folder or web address with Windows' own program (Explorer, the browser).
+
+    The app runs as administrator, and a browser started straight from it would run as administrator
+    too (some browsers refuse to start that way). Web addresses are handed to explorer.exe instead,
+    which passes them to the signed-in user's own desktop, so the browser opens as a normal user."""
+    if str(path).lower().startswith(("http://", "https://")):
+        try:
+            windir = os.environ.get("SystemRoot", r"C:\Windows")
+            subprocess.Popen([os.path.join(windir, "explorer.exe"), str(path)], close_fds=True)
+            return True
+        except OSError:
+            pass                                    # fall back to the direct way below
     try:
-        if platform.system() == "Windows":
-            os.startfile(path)
-        elif platform.system() == "Darwin":
-            subprocess.Popen(["open", path])
-        else:
-            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.startfile(path)
         return True
     except (AttributeError, OSError):
         return False
@@ -83,7 +94,7 @@ class Service:
         self.paused = self.checking = False
         self.last_round = self.deadline = None
         self.worker = self.scans = None
-        self.web_url = ""
+        self.web_url = self.mailbox_url = ""
         self.devices, self.load_problem = load_devices()
         with shared.LOCK:
             shared.STATE["devices"] = list(self.devices)
@@ -97,6 +108,7 @@ class Service:
         events.audit("APP_STARTED", "engine", "engine", version="4")
         if with_web:
             self.start_web()
+        self.start_mailbox()
         if events.JOURNAL is not None:
             threading.Thread(target=self._integrity_loop, daemon=True, name="integrity").start()
         self.worker = MonitorWorker(self.devices, self.events)
@@ -117,6 +129,28 @@ class Service:
             host = "localhost" if self.cfg.get("web_bind") == "local" else discovery.local_ip()
             self.web_url = shared.web_url(host)
 
+    def start_mailbox(self):
+        """The built-in mail server (local_mail.py): every alert email is kept in the local mailbox.
+        Then the mailbox page (mail_web.py), where other devices read it with the mailbox password."""
+        if not self.cfg["local_mailbox"]:
+            return
+        problem = local_mail.start(self.cfg["local_mail_port"])
+        if problem:
+            self.events.put(("alert", problem))
+            return
+        events.audit("LOCAL_MAILBOX_STARTED", "engine", "engine", address=local_mail.address())
+        if not self.cfg["mailbox_page"]:
+            return
+        if mail_web is None:
+            self.events.put(("alert", MAIL_WEB_ERROR))
+            return
+        problem = mail_web.start(self.cfg)
+        if problem:
+            self.events.put(("alert", problem))
+        else:
+            host = "localhost" if self.cfg["mailbox_page_bind"] == "local" else discovery.local_ip()
+            self.mailbox_url = mail_web.url(host)
+
     def stop(self):
         if not self.stopping.is_set():
             events.audit("APP_STOPPED", "engine", "engine")
@@ -134,6 +168,9 @@ class Service:
                 server.stop()
             except Exception:
                 pass
+        if mail_web is not None:
+            mail_web.stop()
+        local_mail.stop()
 
     def _emit(self, kind, *data):
         for fn in list(self.listeners):
@@ -148,6 +185,8 @@ class Service:
         changed = {k: ("(hidden)" if k == "smtp_password" else v) for k, v in cfg.items() if self.cfg.get(k) != v}
         self.cfg = dict(cfg)
         settings.save(self.cfg)
+        if web is not None:                     # the sign-in code switch works at once, no restart needed
+            web.app.config["LOGIN_CODE"] = self.cfg.get("admin_login_code", True)
         if changed:
             events.audit("SETTINGS_CHANGED", who or events.desktop_actor(), "desktop", changed=changed)
 
@@ -335,6 +374,42 @@ class Service:
         extra = " New devices get a quick scan straight away." if changed and self.has_consent() else ""
         self._alert(f"Saved {plural(len(devices), 'device')}. Checking them now.{extra}", 6, error=False)
         return None
+
+    def upload_devices(self, path):
+        """Replaces the device list with a checked CSV file. Returns (problems, backup_path)."""
+        devices, problems = devices_io.read_upload(path)
+        name, digest = os.path.basename(path), devices_io.file_sha256(path)
+        if problems:
+            events.audit("DEVICES_UPLOAD_REJECTED", events.desktop_actor(), "desktop", result="refused",
+                         file=name, sha256=digest, first_problem=problems[0])
+            return problems, None
+        try:
+            saved = devices_io.backup()
+        except OSError as e:
+            return [f"The current list could not be backed up ({e}), so nothing was changed."], None
+        problem = self.save_devices(devices)
+        if problem:
+            return [problem], saved
+        events.audit("DEVICES_UPLOADED", events.desktop_actor(), "desktop", file=name, sha256=digest,
+                     devices=len(devices), backup=os.path.basename(saved) if saved else "")
+        monitor.log_text(f"{monitor.now()} | DEVICES    | uploaded {name}: {plural(len(devices), 'device')} (list replaced)")
+        return [], saved
+
+    def empty_devices(self):
+        """Removes every device. Returns (problem, backup_path)."""
+        try:
+            saved = devices_io.backup()
+        except OSError as e:
+            return f"The current list could not be backed up ({e}), so nothing was changed.", None
+        count = len(self.devices)
+        problem = self.save_devices([])
+        if problem:
+            return problem, saved
+        events.audit("DEVICES_EMPTIED", events.desktop_actor(), "desktop", removed_count=count,
+                     backup=os.path.basename(saved) if saved else "")
+        monitor.log_text(f"{monitor.now()} | DEVICES    | device list emptied ({plural(count, 'device')} removed)")
+        self._alert("The device list is empty. Nothing is being monitored until you add devices.", 8, error=False)
+        return None, saved
 
     # ---- scanning
     def has_consent(self):

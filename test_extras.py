@@ -1,8 +1,8 @@
 """python test_extras.py  - checks email alerts, the tray icon, settings, the monitor without a window and the
-Linux parts. No network, no nmap, no mail server and no window needed (works on Windows and Linux)."""
-import json, os, platform, queue, shutil, smtplib, subprocess, sys, tempfile, threading, time
+Windows parts (ping, arp -a). No network, no nmap, no mail server and no window needed."""
+import json, os, queue, shutil, smtplib, subprocess, sys, tempfile, threading, time
 
-import monitor, settings, mailer, shared, scanflow, scan_incidents, discovery, scanner
+import monitor, settings, mailer, shared, scanflow, scan_incidents, discovery
 
 tmp = tempfile.mkdtemp()
 monitor.BASE_DIR = tmp
@@ -35,8 +35,6 @@ check("bad values are replaced, unknown keys ignored", cfg["smtp_port"] == 587 a
 cfg.update(email_enabled=True, smtp_host="mail.example.com", mail_to="a@example.com")
 settings.save(cfg)
 check("settings are saved and read back", settings.load()["smtp_host"] == "mail.example.com")
-if os.name == "posix":
-    check("settings.json is readable only by its owner (Linux)", (os.stat(settings.SETTINGS_FILE).st_mode & 0o077) == 0)
 
 # ---------------------------------------------------------------- email
 print("-- email alerts")
@@ -209,28 +207,47 @@ else:
         t.set_count(3)
         check("tray tooltip counts open incidents", t._title() == "Network Monitor: 3 open incidents")
 
-# ---------------------------------------------------------------- Linux parts (checked on any computer)
-print("-- Linux parts")
-neigh = ("192.168.77.20 dev ens37 lladdr 02:42:c0:a8:4d:14 REACHABLE\n"
-         "192.168.77.21 dev ens37 lladdr 02:42:c0:a8:4d:15 STALE\n"
-         "192.168.77.22 dev ens37  FAILED\n"
-         "192.168.77.1 dev ens37 lladdr 00:50:56:c0:00:02 PERMANENT\n")
-real_sys, real_run = platform.system, discovery._run
-platform.system = lambda: "Linux"
-discovery._run = lambda cmd: neigh if cmd[:2] == ["ip", "-4"] and "neigh" in cmd else (
-    "2: ens33    inet 192.168.145.140/24 brd 192.168.145.255 scope global ens33\n"
-    "3: ens37    inet 192.168.77.10/24 brd 192.168.77.255 scope global ens37\n" if "addr" in cmd else "")
+# ---------------------------------------------------------------- Windows parts (with sample command output)
+print("-- Windows parts")
+arp = ("\nInterface: 192.168.77.10 --- 0x7\n"
+       "  Internet Address      Physical Address      Type\n"
+       "  192.168.77.1          00-50-56-c0-00-02     dynamic\n"
+       "  192.168.77.20         02-42-c0-a8-4d-14     dynamic\n"
+       "  192.168.77.30         02-42-c0-a8-4d-1e     static\n"
+       "  192.168.77.255        ff-ff-ff-ff-ff-ff     static\n"
+       "  224.0.0.22            01-00-5e-00-00-16     static\n")
+real_run = discovery._run
+discovery._run = lambda cmd: arp if cmd == ["arp", "-a"] else ""
 import ipaddress                                                   # noqa: E402
 found = discovery._arp(ipaddress.ip_network("192.168.77.0/24"))
-check("Linux: MAC addresses are read from 'ip neigh' (learned entries only)",
-      [(d["ip"], d["mac"]) for d in found] == [("192.168.77.20", "02:42:C0:A8:4D:14"), ("192.168.77.21", "02:42:C0:A8:4D:15")])
-check("Linux: all of this computer's networks are found", {"192.168.145.140", "192.168.77.10"} <= discovery.local_ips())
-check("Linux: a device on the lab network counts as local", discovery.on_local_network("192.168.77.50"))
-platform.system, discovery._run = real_sys, real_run
-check("ping command fits the system", True)
-if real_sys() == "Linux":
-    check("Linux: ping answers for this computer", monitor.check("127.0.0.1") == "reachable")
-    check("Linux: setcap check runs without error", scanner.has_setcap() in (True, False))
+discovery._run = real_run
+check("MAC addresses are read from 'arp -a' (learned entries only)",
+      [(d["ip"], d["mac"]) for d in found] == [("192.168.77.1", "00:50:56:C0:00:02"), ("192.168.77.20", "02:42:C0:A8:4D:14")])
+real_ips = discovery.local_ips
+discovery.local_ips = lambda: {"192.168.77.10"}
+check("a device on this PC's network counts as local, one behind a router does not",
+      discovery.on_local_network("192.168.77.50") and not discovery.on_local_network("10.1.2.3"))
+discovery.local_ips = real_ips
+
+
+class FakePing:
+    def __init__(self, code, out):
+        self.returncode, self.stdout = code, out
+
+
+pings = []
+replies = iter([FakePing(0, "Reply from 10.0.0.5: bytes=32 time<1ms TTL=64"),
+                FakePing(0, "Reply from 10.0.0.1: Destination host unreachable."),
+                FakePing(1, "Request timed out.")])
+real_sub = subprocess.run
+subprocess.run = lambda cmd, **kw: (pings.append((cmd, kw)), next(replies))[1]
+answers = [monitor.check("10.0.0.5") for _ in range(3)]
+subprocess.run = real_sub
+check("ping uses the Windows command and hides its console window",
+      pings[0][0] == ["ping", "-n", "1", "-w", "1000", "10.0.0.5"]
+      and pings[0][1].get("creationflags") == subprocess.CREATE_NO_WINDOW)
+check("only a reply with TTL counts as reachable ('Destination host unreachable' does not)",
+      answers == ["reachable", "no_response", "no_response"])
 
 print("\nALL GOOD" if ok else "\nSOMETHING FAILED")
 shutil.rmtree(tmp, ignore_errors=True)

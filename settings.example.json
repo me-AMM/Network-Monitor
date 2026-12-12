@@ -10,5 +10,11 @@
   "smtp_user": "",
   "smtp_password": "",
   "mail_from": "alerts@example.com",
-  "mail_to": "you@example.com"
+  "mail_to": "you@example.com",
+  "local_mailbox": true,
+  "local_mail_port": 2525,
+  "mailbox_page": true,
+  "mailbox_page_port": 1725,
+  "mailbox_page_bind": "all",
+  "admin_login_code": true
 }

@@ -1,7 +1,19 @@
 @echo off
-setlocal
+rem ==================================================================================================
+rem  Network Monitor - the ONE build file. Double-click it, say Yes to the Administrator question, wait.
+rem  It makes NetworkMonitor-Setup.exe, the single setup file you give to people:
+rem    1. Python 3                    installed with winget if it is missing
+rem    2. the Python packages and PyInstaller
+rem    3. NetworkMonitor.exe          the whole app in one file, Python included
+rem    4. Inno Setup 6                installed with winget if it is missing
+rem    5. NetworkMonitor-Setup.exe    installs the app; it offers to install nmap from nmap.org itself
+rem    6. install.ps1                 gets the new setup file's version and SHA-256 (see pin_release.ps1)
+rem  At the end it offers to install Network Monitor on this PC.
+rem  To run the app straight from the source instead (development): start.bat, after this ran once.
+rem ==================================================================================================
+setlocal EnableExtensions
 cd /d "%~dp0"
-title Network Monitor setup
+title Building Network Monitor
 
 net session >nul 2>&1
 if %errorlevel% neq 0 (
@@ -10,47 +22,150 @@ if %errorlevel% neq 0 (
     exit /b
 )
 
-echo ===== Network Monitor setup =====
-echo.
-
-echo [1/5] Checking Python...
-python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo Python was not found. Installing it...
-    winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
-    echo.
-    echo Python is installed. Close this window and run build.bat one more time.
+tasklist /fi "imagename eq NetworkMonitor.exe" 2>nul | find /i "NetworkMonitor.exe" >nul && (
+    echo Network Monitor is running. Quit it first ^(tray icon ^> Quit^), then run build.bat again.
     pause
-    exit /b
+    exit /b 1
 )
 
-echo [2/5] Installing the Python packages...
-python -m pip install -r requirements.txt
+echo ===== Building Network Monitor =====
+echo.
+
+rem ---------------------------------------------------------------- 1. Python
+echo [1/5] Checking Python...
+call :find_python
+if not defined PY (
+    where winget >nul 2>&1 || (
+        echo Python 3.13 is missing and winget is not available. Install Python 3.13 from https://www.python.org/downloads/
+        echo and run build.bat again.
+        pause
+        exit /b 1
+    )
+    echo No supported Python ^(3.11 to 3.13^) was found. Installing Python 3.13 with winget...
+    echo       ^(Newer Pythons such as 3.15 can still be used for other things: they are left alone.^)
+    winget install -e --id Python.Python.3.13 --accept-package-agreements --accept-source-agreements
+    call :refresh_path
+    call :find_python
+)
+if not defined PY (
+    echo Python was installed, but this window cannot see it yet. Close this window and run build.bat again.
+    pause
+    exit /b 1
+)
+for /f "delims=" %%v in ('%PY% --version 2^>^&1') do echo       Using %%v
+
+rem ---------------------------------------------------------------- 2. packages
+echo [2/5] Installing the Python packages and the build tool...
+%PY% -m pip install --upgrade -r requirements.txt pyinstaller
 if %errorlevel% neq 0 (
     echo The Python packages could not be installed. Check the internet connection and run build.bat again.
     pause
     exit /b 1
 )
 
-echo [3/5] Checking nmap...
-where nmap >nul 2>&1 && goto nmap_ok
-if exist "%ProgramFiles(x86)%\Nmap\nmap.exe" goto nmap_ok
-if exist "%ProgramFiles%\Nmap\nmap.exe" goto nmap_ok
-echo nmap was not found. Installing it...
-echo (The nmap installer shows an Npcap window. Click through it once.)
-winget install -e --id Insecure.Nmap --accept-package-agreements --accept-source-agreements
-:nmap_ok
+rem ---------------------------------------------------------------- 3. NetworkMonitor.exe
+echo [3/5] Building NetworkMonitor.exe (this takes a minute or two)...
+if not exist netmon.ico %PY% -c "import tray; tray.save_ico('netmon.ico')"
+rem remove the old copy first, so a failed build can never look like a good one
+if exist NetworkMonitor.exe del /q NetworkMonitor.exe
+%PY% -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin --name NetworkMonitor ^
+    --icon "%~dp0netmon.ico" --version-file "%~dp0version_info.txt" ^
+    --add-data "%~dp0rules.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." ^
+    --collect-all customtkinter --hidden-import pystray._win32 ^
+    --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin --hidden-import aiosmtpd.controller ^
+    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_mailbox --exclude-module test_security --exclude-module selftest --exclude-module numpy --exclude-module yaml ^
+    --distpath "%~dp0." --workpath "%~dp0build" --specpath "%~dp0build" app.py
+if not exist NetworkMonitor.exe (
+    echo NetworkMonitor.exe could not be built. Read the messages above.
+    pause
+    exit /b 1
+)
+rmdir /s /q build >nul 2>&1
+rem Start the new exe once in check mode: it loads its native parts (cryptography for HTTPS, the mail
+rem server, the tray) and writes OK or the error. A bundle that is missing a DLL stops here.
+echo       Checking that the new exe can load all its parts...
+set "CHECK=%TEMP%\netmon_build_check.txt"
+if exist "%CHECK%" del /q "%CHECK%"
+start "" /wait "%~dp0NetworkMonitor.exe" --check-build "%CHECK%"
+findstr /b /c:"OK" "%CHECK%" >nul 2>&1
+if %errorlevel% neq 0 (
+    echo.
+    echo The new NetworkMonitor.exe is broken: some of its parts do not load.
+    if exist "%CHECK%" type "%CHECK%"
+    del /q NetworkMonitor.exe
+    echo It was deleted, so it cannot go into the setup. Send the messages above to whoever maintains the build.
+    pause
+    exit /b 1
+)
+echo       All parts load.
 
-echo [4/5] Opening the web page port (1717 only) for this network only...
-netsh advfirewall firewall delete rule name="Network Monitor web page" >nul 2>&1
-netsh advfirewall firewall add rule name="Network Monitor web page" dir=in action=allow protocol=TCP localport=1717 remoteip=localsubnet profile=any >nul
+rem ---------------------------------------------------------------- 4. Inno Setup
+echo [4/5] Checking Inno Setup 6...
+call :find_iscc
+if not defined ISCC (
+    where winget >nul 2>&1 || (
+        echo Inno Setup 6 is missing and winget is not available. Install it from https://jrsoftware.org/isdl.php
+        echo and run build.bat again.
+        pause
+        exit /b 1
+    )
+    echo Inno Setup was not found. Installing it with winget...
+    winget install -e --id JRSoftware.InnoSetup --accept-package-agreements --accept-source-agreements
+    call :find_iscc
+)
+if not defined ISCC (
+    echo Inno Setup 6 was not found after installing it. Close this window and run build.bat again.
+    pause
+    exit /b 1
+)
 
-echo [5/5] Creating the desktop shortcut...
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Network Monitor.lnk'); $s.TargetPath='%~dp0start.bat'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%~dp0netmon.ico'; $s.Save()"
+rem ---------------------------------------------------------------- 5. NetworkMonitor-Setup.exe
+echo [5/5] Making NetworkMonitor-Setup.exe...
+if exist NetworkMonitor-Setup.exe del /q NetworkMonitor-Setup.exe
+"%ISCC%" /Q installer.iss
+if not exist NetworkMonitor-Setup.exe (
+    echo The setup file could not be made. Read the messages above.
+    pause
+    exit /b 1
+)
+
+rem pin the new setup file's version and SHA-256 into install.ps1 (the one-command install)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0pin_release.ps1"
+if %errorlevel% neq 0 (
+    echo install.ps1 could not be updated with the new hash. The one-command install will refuse this setup file.
+)
 
 echo.
-echo Setup is finished. Start the app with the "Network Monitor" shortcut on the desktop (or start.bat).
-echo To make NetworkMonitor.exe (one double-click file with the app icon) run build_exe.bat.
-echo The first time, open https://localhost:1717 on this PC to set the web admin password.
-echo (The browser warns once about the certificate: the app makes its own. See README.txt, "HTTPS".)
-pause
+echo ===== Done =====
+echo NetworkMonitor-Setup.exe is ready in this folder. That one file is all people need.
+echo.
+choice /C YN /M "Install Network Monitor on this PC now"
+if errorlevel 2 (
+    pause
+    exit /b 0
+)
+start "" "%~dp0NetworkMonitor-Setup.exe"
+exit /b 0
+
+rem ---------------------------------------------------------------- helpers
+:find_python
+rem Only Python 3.11 to 3.13: PyInstaller does not bundle everything newer Pythons need. With 3.15 the
+rem exe lost python3t.dll, so cryptography (and with it HTTPS, the web page and the mailbox page) failed.
+rem The py launcher first: it is found even right after Python was installed in this same window.
+set "PY="
+for %%V in (3.13 3.12 3.11) do if not defined PY (py -%%V --version >nul 2>&1 && set "PY=py -%%V")
+if not defined PY (python -c "import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 1)" >nul 2>&1 && set "PY=python")
+goto :eof
+
+:refresh_path
+rem Read PATH again from the registry, so programs that winget just installed are found without a restart.
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"`) do set "PATH=%%P"
+goto :eof
+
+:find_iscc
+set "ISCC="
+if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+if not defined ISCC for /f "delims=" %%i in ('where ISCC.exe 2^>nul') do if not defined ISCC set "ISCC=%%i"
+goto :eof

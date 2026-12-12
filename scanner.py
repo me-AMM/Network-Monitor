@@ -3,7 +3,7 @@
 Quick scan: the 200 most common TCP ports, light version check, no DNS, no OS detection. A few seconds per device.
 Deep scan:  the 1,000 most common TCP ports, full version check and OS detection (as Administrator). On demand only.
 """
-import functools, glob, ipaddress, json, os, platform, shutil, subprocess, sys, threading, time
+import glob, ipaddress, json, os, shutil, subprocess, sys, threading, time
 
 import monitor, parser
 
@@ -29,48 +29,18 @@ def find_nmap():
     return next((p for p in NMAP_PATHS if os.path.exists(p)), None)
 
 
-def _is_root():
+def is_admin():
+    """True when the app runs as Administrator, so nmap can do everything (OS detection, MAC addresses)."""
     try:
-        if platform.system() == "Windows":
-            import ctypes
-            return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        return os.geteuid() == 0
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
 
 
-@functools.lru_cache(maxsize=1)
-def has_setcap():
-    """Linux: nmap was given raw-network rights with  ./install.sh --setcap  (so it can scan fully without root)."""
-    if platform.system() != "Linux":
-        return False
-    nmap, getcap = find_nmap(), shutil.which("getcap") or "/usr/sbin/getcap"
-    if not nmap or not os.path.exists(getcap):
-        return False
-    try:
-        out = subprocess.run([getcap, os.path.realpath(nmap)], capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return "cap_net_raw" in out
-
-
-def is_admin():
-    """True when nmap can do everything (OS detection, MAC addresses): Administrator on Windows,
-    root on Linux, or a Linux nmap with setcap rights."""
-    return _is_root() or has_setcap()
-
-
-def _privileged():
-    """With setcap (not root) nmap must be told that it may use its raw-network rights."""
-    return ["--privileged"] if not _is_root() and has_setcap() else []
-
-
 def run_nmap(cmd, timeout):
-    extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if platform.system() == "Windows" else {}
-    if len(cmd) > 1 and cmd[1] != "--privileged":
-        cmd = cmd[:1] + _privileged() + cmd[1:]
     return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
-                          stdin=subprocess.DEVNULL, **extra)
+                          stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def build_command(nmap, ip, kind, out, admin):
@@ -104,7 +74,7 @@ def scan_device(ip, kind=DEEP):
         return _failed(str(ip), kind, "That is not a valid IPv4 address.")
     nmap = find_nmap()
     if not nmap:
-        return _failed(ip, kind, "nmap is not installed. Run build.bat to install it.")
+        return _failed(ip, kind, "nmap is not installed. Install it from https://nmap.org/download (the setup offers to do this), then try again.")
     os.makedirs(SCAN_DIR, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S") + f"{int(time.time() * 1000) % 1000:03d}"
     out = os.path.join(SCAN_DIR, f"{ip}_{kind.lower()}_{stamp}.xml")
@@ -126,8 +96,7 @@ def scan_device(ip, kind=DEEP):
     scan["ip"] = scan["ip"] or ip
     scan["scan_type"] = kind
     if kind == DEEP and not admin:
-        scan["note"] = ("Run the app as Administrator for operating-system detection." if platform.system() == "Windows"
-                        else "Start the app with sudo (or run ./install.sh --setcap once) for operating-system detection.")
+        scan["note"] = "Run the app as Administrator for operating-system detection."
     _clean_old(ip, kind)
     return scan
 

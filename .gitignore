@@ -3,6 +3,7 @@ secret.key
 web_key.pem
 web_cert.pem
 users.json
+mailbox_password.json
 settings.json
 .env
 
@@ -17,6 +18,7 @@ monitor_log.*
 journal/
 logs/
 scans/
+mailbox/
 backups/
 
 # --- Build output / local files ---
@@ -29,3 +31,4 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+NetworkMonitor-Setup.exe.sha256

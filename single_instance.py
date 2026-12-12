@@ -1,4 +1,5 @@
 """Only one running copy per data folder (security task NM-SEC-01)."""
+import msvcrt
 import os
 
 
@@ -20,13 +21,8 @@ class SingleInstance:
     def acquire(self):
         fh = open(self.path, "a+")
         try:
-            if os.name == "nt":
-                import msvcrt
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # lock byte 0, no wait
-            else:
-                import fcntl
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # lock byte 0, no wait
         except OSError:
             fh.close()
             raise AlreadyRunning(self.path)
