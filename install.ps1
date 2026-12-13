@@ -14,8 +14,8 @@
 # file together with publishing the Release, or the hash will not match and nothing gets installed.
 
 & {
-$Version        = '4.1.0'
-$ExpectedSha256 = 'FF6EB8337B0F8857D49F0FE4879AD727582D38AF752C29FCD527763903CEB625'
+$Version        = '4.2.0'
+$ExpectedSha256 = 'PENDING: run build.bat to pin the 4.2.0 setup file'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'Continue'

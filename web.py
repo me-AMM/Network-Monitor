@@ -125,6 +125,8 @@ def check_csrf():
 @app.before_request
 def check_session():
     """Ends a session when the user's password changed, or an admin was idle for ADMIN_IDLE seconds."""
+    if request.endpoint in ("web_css", "logo", "favicon"):
+        return None  # static assets must not extend an authenticated session
     if "user" not in session:
         return None
     u = load_users().get(session["user"])
@@ -158,22 +160,25 @@ def need(role):
     return deco
 
 
-PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-{% if refresh %}<meta http-equiv="refresh" content="10;url={{ refresh_url }}">{% endif %}<title>Network Monitor</title><link rel="icon" href="/favicon.ico"><style>
-""" + page_style.CSS + """</style></head><body><div class="wrap">
-<h1 class="brand"><img src="/logo.png" alt="">Network Monitor</h1>
-{% if user %}<nav><a href="/" class="{{ 'on' if tab=='home' }}">Devices</a>
-{% if role=='admin' %}<a href="/admin/dashboard" class="{{ 'on' if tab=='dash' }}">Dashboard</a><a href="/admin/scans" class="{{ 'on' if tab=='scans' }}">Scan details</a><a href="/admin/incidents" class="{{ 'on' if tab=='inc' }}">Incidents</a>
-<a href="/admin/devices" class="{{ 'on' if tab=='dev' }}">Edit devices</a><a href="/admin/users" class="{{ 'on' if tab=='users' }}">Passwords</a>{% endif %}
-<span class="mu">{{ user }} ({{ role }})</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ token }}"><button>Log out</button></form></nav>{% endif %}
-{{ body|safe }}</div></body></html>"""
+def web_asset(name):
+    return monitor.resource(os.path.join("web_assets", name))
+
+
+def read_asset(name):
+    with open(web_asset(name), encoding="utf-8") as f:
+        return f.read()
+
+
+@app.route("/web.css")
+def web_css():
+    return Response(page_style.CSS + "\n" + read_asset("style.css"), mimetype="text/css")
 
 
 def page(body_template, tab="", refresh=False, **ctx):
     body = render_template_string(body_template, token=csrf(), **ctx)
     args = request.args.to_dict()
     args["auto"] = "1"                                      # marks the automatic refresh (not user activity)
-    return render_template_string(PAGE, body=body, tab=tab, refresh=refresh, user=session.get("user"),
+    return render_template_string(read_asset("layout.html"), body=body, tab=tab, refresh=refresh, user=session.get("user"),
                                   role=session.get("role"), token=csrf(), refresh_url=request.path + "?" + urlencode(args))
 
 
@@ -218,25 +223,13 @@ _LOGO = {}
 
 @app.route("/favicon.ico")
 def favicon():
-    """The icon on the browser tab: the same netmon.ico as the window and the .exe."""
-    path = monitor.resource("netmon.ico")
-    if not os.path.exists(path):
-        return "", 404
-    return send_file(path, mimetype="image/x-icon", max_age=86400)
+    """The web-specific branded icon."""
+    return send_file(web_asset("favicon.ico"), mimetype="image/x-icon", max_age=0)
 
 
 @app.route("/logo.png")
 def logo():
-    """The logo next to the page title, drawn by the same code as the tray icon."""
-    if "png" not in _LOGO:
-        try:
-            import tray
-            buf = io.BytesIO()
-            tray.make_icon(False, 96).save(buf, "PNG")
-            _LOGO["png"] = buf.getvalue()
-        except Exception:                       # no Pillow: the page works without the picture
-            return "", 404
-    return Response(_LOGO["png"], mimetype="image/png", headers={"Cache-Control": "max-age=86400"})
+    return send_file(web_asset("logo.png"), mimetype="image/png", max_age=0)
 
 
 # ---------------------------------------------------------------- login
@@ -458,11 +451,28 @@ def logout():
     if session.get("user"):
         events.audit("LOGOUT", who(), source())
     session.clear()
-    return redirect("/login")
+    return redirect("/")
 
 
 # ---------------------------------------------------------------- pages
 @app.route("/")
+def landing():
+    if not session.get("user"):
+        return page(read_asset("landing.html"), tab="landing")
+    return home()
+
+
+@app.route("/features")
+def features():
+    return page(read_asset("features.html"), tab="features")
+
+
+@app.route("/about")
+def about():
+    return page(read_asset("about.html"), tab="about")
+
+
+@app.route("/devices")
 @need("viewer")
 def home():
     rows, _, _ = snapshot()
@@ -474,8 +484,7 @@ a MAC address can be copied.<form method="post" action="/admin/move" style="marg
 <input type="hidden" name="csrf" value="{{ token }}"><input type="hidden" name="name" value="{{ m.name }}">
 <input type="hidden" name="new_ip" value="{{ m.new_ip }}"><button class="pri" name="answer" value="yes">Use new address</button>
 <button name="answer" value="no">Keep old address</button></form></div>{% endfor %}
-<div class="chips"><span class="chip">{{ c.reachable }} reachable</span><span class="chip">{{ c.no_response }} no response</span>
-<span class="chip">{{ c.not_checked }} not yet checked</span></div><div class="tbl"><table><tr><th>Device</th>
+<h2>Network devices</h2><div class="summary"><div class="metric"><span>Total devices</span><strong>{{ rows|length }}</strong></div><div class="metric online"><span>Reachable</span><strong>{{ c.reachable }}</strong></div><div class="metric offline"><span>No response</span><strong>{{ c.no_response }}</strong></div><div class="metric"><span>Not yet checked</span><strong>{{ c.not_checked }}</strong></div></div><div class="tbl"><table><tr><th>Device</th>
 {% if role=='admin' %}<th>IP address</th>{% endif %}<th>Status</th><th>Last check</th>{% if role=='admin' %}<th>Type</th><th>Scan risk</th><th>Last scan</th><th>Open incident</th>{% endif %}</tr>
 {% for r in rows %}<tr><td>{% if role=='admin' %}<a class="dev" href="/admin/device/{{ r.name|urlencode }}"><b>{{ r.name }}</b></a>{% else %}<b>{{ r.name }}</b>{% endif %}</td>{% if role=='admin' %}<td>{{ r.ip }}</td>{% endif %}
 <td><span class="pill {{ r.status }}">{{ labels[r.status] }}</span></td><td>{{ r.time }}</td>

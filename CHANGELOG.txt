@@ -1,3 +1,19 @@
+NETWORK MONITOR 4.2.0 - NEW WEB PAGE DESIGN AND BRAND
+
+- New web page design: the pages now come from web_assets\ (layout, landing, features, about and mailbox
+  templates, style.css, logo.png) instead of HTML inside web.py and mail_web.py. The site opens on a landing
+  page ("/") with Features and About pages; the device list moved to /devices. build.bat packs web_assets
+  into NetworkMonitor.exe.
+- The stylesheet, logo and tab icon never extend a signed-in session, so the idle timeout still works.
+- New purple brand: new logo files, netmon.ico and tray icon (the tray icon now comes from the same
+  logo.png, with an orange badge while an incident is open).
+- Tray "Open mailbox": if the browser cannot be opened, the window shows the address to open by hand;
+  if the mailbox page is switched off, it says so and points to Settings > Local mailbox.
+- install.ps1 points to version 4.2.0. Its SHA-256 is filled in by build.bat (pin_release.ps1) when the
+  4.2.0 setup file is built; until then the one-command install refuses to download anything.
+- .gitattributes keeps .bat, .cmd and .ps1 files with Windows line endings (CRLF); build.bat had been
+  committed with Linux line endings, which can break labels and goto in Windows.
+
 NETWORK MONITOR 4.1.0 - ONE-COMMAND INSTALL AND DEVICE LIST UPLOAD
 
 - One-command install from GitHub: install.ps1. Run in PowerShell:

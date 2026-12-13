@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{% if refresh %}<meta http-equiv="refresh" content="15;url={{ refresh_url }}">{% endif %}
+<title>Mailbox - Network Monitor</title><link rel="icon" href="/favicon.ico?v=2"><link rel="stylesheet" href="/web.css"></head>
+<body class="public-shell"><header class="site-header mail-header"><a class="brand" href="/"><img src="/logo.png?v=2" alt=""> <span>Network Monitor · Mailbox</span></a>
+{% if signed %}<div class="account"><a class="btn" href="/">Messages</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ token }}"><button>Sign out</button></form></div>{% endif %}</header>
+<main class="mail-content {{ '' if signed else 'auth' }}">{{ body|safe }}</main>
+<footer>Network Monitor · Secure alert mailbox</footer></body></html>

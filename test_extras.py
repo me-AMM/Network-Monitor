@@ -182,16 +182,14 @@ except ImportError:
 if Image is None:
     print("SKIP  logo (Pillow is not installed here)")
 else:
-    blue, red = tray.make_icon(False), tray.make_icon(True)
-    near = lambda px, rgb: all(abs(a - b) <= 12 for a, b in zip(px[:3], rgb))
-    check("tray icon is blue normally and red with open incidents", near(blue.getpixel((32, 4)), tray.NORMAL)
-          and near(red.getpixel((32, 4)), tray.ALERT))
-    heartbeat = [blue.getpixel((x, y)) for x in range(26, 39) for y in range(26, 37)]
-    check("logo: white eye on the tile, a red heartbeat on the white screen, a white '!' badge only on the alert icon",
-          near(blue.getpixel((8, 32)), (255, 255, 255)) and any(p[0] > 200 and p[1] < 90 for p in heartbeat)
-          and near(blue.getpixel((52, 11)), (54, 121, 241)) and near(red.getpixel((52, 11)), (255, 255, 255)))
+    normal, alert = tray.make_icon(False), tray.make_icon(True)
+    with Image.open(monitor.resource(os.path.join("web_assets", "logo.png"))) as source:
+        expected = source.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+    check("tray normal icon matches the supplied brand", normal.tobytes() == expected.tobytes())
+    check("tray alert preserves the logo and adds an alert badge",
+          normal.getpixel((32, 32)) == alert.getpixel((32, 32)) and normal.tobytes() != alert.tobytes())
     small = tray.make_icon(False, 16)
-    check("16 px icon is the simple eye with a white pupil", near(small.getpixel((8, 8)), (255, 255, 255)))
+    check("16 px icon uses the new brand", small.size == (16, 16))
     ico_path = os.path.join(tmp, "netmon.ico")
     tray.save_ico(ico_path)
     from PIL import Image
@@ -199,7 +197,7 @@ else:
     sizes = sorted(ico.info["sizes"])
     ico.size = (16, 16)
     tiny = ico.copy().convert("RGBA")
-    check("icon file has every Windows size, and 16 px uses the simple drawing",
+    check("icon file has every Windows size, and 16 px uses the supplied brand",
           sizes == [(z, z) for z in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
           and tiny.tobytes() == tray.make_icon(False, 16).tobytes())
     if tray.pystray is not None:

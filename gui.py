@@ -1615,10 +1615,14 @@ class App(ctk.CTk):
                 open_path(shared.web_url("localhost"))
         elif cmd == "mailbox":                  # the mailbox page in the browser; the Mailbox window if the page is off
             if mail_web is not None and mail_web.STATE["port"]:
-                open_path(mail_web.url("localhost"))
+                url = mail_web.url("localhost") + "/"
+                if not open_path(url):
+                    self.show_window()
+                    self._alert("Could not open the mailbox browser. Open " + url + " manually.", seconds=25)
             elif local_mail.running():
                 self.show_window()
                 self.open_mailbox()
+                self._alert("Mailbox website is off. Enable it in Settings > Local mailbox.", seconds=25)
         elif cmd == "pause":
             self.toggle_pause()
         elif cmd == "quit":

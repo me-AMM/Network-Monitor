@@ -44,7 +44,7 @@ Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole 
 
 On a Windows PC, double-click **`build.bat`** and say Yes to the Administrator question. That one file does everything: it uses Python 3.13, 3.12 or 3.11 (installing 3.13 with winget if none is there; newer Pythons such as 3.15 are not used because PyInstaller cannot yet pack them fully) and installs Inno Setup with winget if it is missing, installs the packages, builds `NetworkMonitor.exe` (the whole app in one file), checks that the new exe can load all its parts, and makes `NetworkMonitor-Setup.exe`. At the end it offers to install the app on that PC.
 
-It also writes the new setup file's version and SHA-256 into `install.ps1` (via `pin_release.ps1`). To publish: commit and push `install.ps1` with your changes, then create a GitHub Release tagged `v<version>` (e.g. `v4.1.0`) and attach `NetworkMonitor-Setup.exe` and `NetworkMonitor-Setup.exe.sha256`. If `install.ps1` and the Release don't match, the one-command install refuses to run.
+It also writes the new setup file's version and SHA-256 into `install.ps1` (via `pin_release.ps1`). To publish: commit and push `install.ps1` with your changes, then create a GitHub Release tagged `v<version>` (e.g. `v4.2.0`) and attach `NetworkMonitor-Setup.exe` and `NetworkMonitor-Setup.exe.sha256`. If `install.ps1` and the Release don't match, the one-command install refuses to run.
 
 To run straight from source instead (after `build.bat` ran once), use `start.bat`, or from a Command Prompt opened as Administrator:
 
@@ -54,6 +54,10 @@ python app.py
 ```
 
 Full instructions (server mode, email setup, rules, upgrading) are in [`docs/USER_GUIDE.txt`](docs/USER_GUIDE.txt). Version history is in [`CHANGELOG.txt`](CHANGELOG.txt).
+
+## Web interface
+
+Open **https://localhost:1717** to see the public landing page. Use **Features** and **About** to open their own pages, or select **Log in** to sign in (or configure the admin password on first use). Signed-in users see device status; admins can use the sidebar to open the incident dashboard, scans, incidents, device editing and passwords. The local mailbox remains separate (its own password and port), with the same new purple and teal visual identity. The tray’s Open mailbox button opens the mailbox website when it is enabled; otherwise the desktop mailbox is shown. The new logo is also used by the desktop window, taskbar, tray and Windows installer. The public page contains no live network data. The web layout and brand assets live in `web_assets/` and are bundled by `build.bat`.
 
 ## Configuration
 

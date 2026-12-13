@@ -70,7 +70,7 @@ rem remove the old copy first, so a failed build can never look like a good one
 if exist NetworkMonitor.exe del /q NetworkMonitor.exe
 %PY% -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin --name NetworkMonitor ^
     --icon "%~dp0netmon.ico" --version-file "%~dp0version_info.txt" ^
-    --add-data "%~dp0rules.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." ^
+    --add-data "%~dp0rules.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." --add-data "%~dp0web_assets;web_assets" ^
     --collect-all customtkinter --hidden-import pystray._win32 ^
     --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin --hidden-import aiosmtpd.controller ^
     --exclude-module test_v2 --exclude-module test_extras --exclude-module test_mailbox --exclude-module test_security --exclude-module selftest --exclude-module numpy --exclude-module yaml ^

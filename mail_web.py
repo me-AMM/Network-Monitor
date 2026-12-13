@@ -108,6 +108,8 @@ def check_csrf():
 @app.before_request
 def check_session():
     """Ends a session when the password changed or after IDLE seconds without a click."""
+    if request.endpoint in ("web_css", "logo", "favicon"):
+        return None  # automatic assets never extend a session
     if not session.get("in"):
         return None
     if session.get("ver") != _load().get("ver"):
@@ -133,47 +135,38 @@ def signed_in(fn):
     return inner
 
 
-PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-{% if refresh %}<meta http-equiv="refresh" content="15;url={{ refresh_url }}">{% endif %}<title>Mailbox - Network Monitor</title><link rel="icon" href="/favicon.ico"><style>
-""" + page_style.CSS + """pre.mail{white-space:pre-wrap;font:13px Consolas,monospace;margin:16px 0 0}
-</style></head><body><div class="wrap">
-<h1 class="brand"><img src="/logo.png" alt="">Network Monitor Mailbox</h1>
-{% if signed %}<nav><a href="/" class="on">Messages</a><span class="mu">Read-only: the alert emails of the monitoring PC.</span>
-<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ token }}"><button>Sign out</button></form></nav>{% endif %}
-{{ body|safe }}</div></body></html>"""
+def web_asset(name):
+    return monitor.resource(os.path.join("web_assets", name))
+
+
+@app.route("/web.css")
+def web_css():
+    with open(web_asset("style.css"), encoding="utf-8") as f:
+        return Response(page_style.CSS + "\n" + f.read(), mimetype="text/css")
+
+
+def layout():
+    with open(web_asset("mailbox.html"), encoding="utf-8") as f:
+        return f.read()
 
 
 def page(body_template, refresh=False, **ctx):
     body = render_template_string(body_template, token=csrf(), **ctx)
     args = request.args.to_dict()
     args["auto"] = "1"                                      # marks the automatic refresh (not activity)
-    return render_template_string(PAGE, body=body, refresh=refresh, signed=bool(session.get("in")), token=csrf(),
+    return render_template_string(layout(), body=body, refresh=refresh, signed=bool(session.get("in")), token=csrf(),
                                   refresh_url=request.path + "?" + urlencode(args))
 
 
 # ---------------------------------------------------------------- the program logo (no sign-in needed)
-_LOGO = {}
-
-
 @app.route("/favicon.ico")
 def favicon():
-    path = monitor.resource("netmon.ico")
-    if not os.path.exists(path):
-        return "", 404
-    return send_file(path, mimetype="image/x-icon", max_age=86400)
+    return send_file(web_asset("favicon.ico"), mimetype="image/x-icon", max_age=0)
 
 
 @app.route("/logo.png")
 def logo():
-    if "png" not in _LOGO:
-        try:
-            import tray
-            buf = io.BytesIO()
-            tray.make_icon(False, 96).save(buf, "PNG")
-            _LOGO["png"] = buf.getvalue()
-        except Exception:                       # no Pillow: the page works without the picture
-            return "", 404
-    return Response(_LOGO["png"], mimetype="image/png", headers={"Cache-Control": "max-age=86400"})
+    return send_file(web_asset("logo.png"), mimetype="image/png", max_age=0)
 
 
 # ---------------------------------------------------------------- sign-in
@@ -260,7 +253,7 @@ def status():
 @signed_in
 def messages():
     msgs = local_mail.list_messages(200)
-    return page("""<p class="mu">{{ status }}</p><div class="tbl"><table>
+    return page("""<h2>Mailbox / Messages</h2><p class="mu mail-status">{{ status }}</p><div class="tbl"><table>
 <tr><th>Received</th><th>Subject</th><th>From</th></tr>
 {% for m in msgs %}<tr><td>{{ m.when }}</td><td><a class="dev" href="/m/{{ m.id }}">{{ m.subject }}</a></td>
 <td>{{ m.sender }}</td></tr>{% else %}<tr><td colspan="3" class="mu">No messages yet. Every new incident is sent here.</td></tr>

@@ -1,7 +1,7 @@
 """System tray icon (needs:  pip install pystray pillow - build.bat does this).
 
 Menu: Open window, Open web page, Open mailbox, Pause / Resume, Quit.
-The icon (an eye watching the network) is blue while there is no open incident and turns red while there is one.
+The icon (an eye watching the network) uses the purple brand, with an orange badge while there is an open incident.
 
 pystray calls the menu functions from its own thread, so they only hand a command to the window
 (on_command), and the window carries it out from its own thread.
@@ -14,116 +14,34 @@ try:
 except Exception:                      # not installed
     pystray = None
 
-NORMAL = (59, 130, 246)       # top of the blue tile  (#3B82F6)
-ALERT = (239, 68, 68)         # top of the red tile   (#EF4444)
-
-
 def available():
     return pystray is not None
 
 
-DARK_NORMAL = (29, 78, 216)   # bottom of the blue tile (#1D4ED8)
-DARK_ALERT = (185, 28, 28)    # bottom of the red tile  (#B91C1C)
-WHITE = (255, 255, 255, 255)
-PULSE_RED = (220, 38, 38, 255)     # #DC2626: the heartbeat line on the white screen
-
-# The logo is laid out on a 512 x 512 grid, exactly like logo/netmon_icon.svg in the program folder.
-_EYE = (((24, 256), (120, 92), (392, 92), (488, 256)), ((488, 256), (392, 420), (120, 420), (24, 256)),
-        ((64, 256), (150, 116), (362, 116), (448, 256)), ((448, 256), (362, 396), (150, 396), (64, 256)))
-_SMALL_EYE = (((40, 256), (128, 104), (384, 104), (472, 256)), ((472, 256), (384, 408), (128, 408), (40, 256)),
-              ((108, 256), (176, 156), (336, 156), (404, 256)), ((404, 256), (336, 356), (176, 356), (108, 256)))
-_PULSE = ((210.4, 246), (236.8, 246), (245.2, 226.6), (257.2, 270.2), (269.2, 219.3), (278.8, 253.3),
-          (283.6, 246), (301.6, 246))
-_NODES = ((256, 176), (256, 336), (118, 250), (394, 250))
-_LINKS = (((256, 206), (256, 188)), ((256, 312), (256, 324)), ((196, 250), (132, 250)), ((316, 250), (380, 250)))
-
-
-def _curve(p0, p1, p2, p3, steps=40):
-    pts = []
-    for i in range(steps + 1):
-        t = i / steps
-        a, b, c, d = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3
-        pts.append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
-    return pts
-
-
 def make_icon(alert=False, size=64):
-    """The program logo: an eye watching the network (a monitor with a heartbeat line, four linked devices),
-    white on a rounded blue tile. Red tile with a "!" badge while there is an open incident (so it also shows
-    without colour). At 32 px and smaller it draws only the eye and its pupil, which stays readable.
-    The same drawing is in logo/netmon_icon*.svg in the program folder."""
-    scale = 4                                           # draw big, then shrink, for smooth edges
-    s = size * scale
-    top, bottom = (ALERT, DARK_ALERT) if alert else (NORMAL, DARK_NORMAL)
-    grad = Image.new("RGBA", (1, s))
-    for y in range(s):
-        t = y / (s - 1)
-        grad.putpixel((0, y), tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
-    grad = grad.resize((s, s))
-    mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, s - 1, s - 1), radius=int(s * 116 / 512), fill=255)
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
-    d = ImageDraw.Draw(img)
-    small = size <= 32
-    k = 1.0 if small else 0.86                          # the full drawing is shrunk a little inside the tile
-
-    def P(x, y):                                        # 512-grid point -> pixels
-        return ((256 + (x - 256) * k) * s / 512, (256 + (y - 256) * k) * s / 512)
-
-    def W(w):                                           # 512-grid line width -> pixels
-        return max(1, round(w * k * s / 512))
-
-    def eye_ring(parts):
-        ring = Image.new("L", (s, s), 0)
-        rd = ImageDraw.Draw(ring)
-        outer = [P(*p) for p in _curve(*parts[0]) + _curve(*parts[1])]
-        inner = [P(*p) for p in _curve(*parts[2]) + _curve(*parts[3])]
-        rd.polygon(outer, fill=255)
-        rd.polygon(inner, fill=0)
-        img.paste(Image.new("RGBA", (s, s), WHITE), (0, 0), ring)
-
-    def circle(cx, cy, r, fill=None, outline=None, width=0):
-        x0, y0 = P(cx - r, cy - r)
-        x1, y1 = P(cx + r, cy + r)
-        d.ellipse((x0, y0, x1, y1), fill=fill, outline=outline, width=width)
-
-    if small:
-        eye_ring(_SMALL_EYE)
-        if alert:                                       # "!" instead of the pupil: clear without colour too
-            d.rounded_rectangle((*P(240, 196), *P(272, 280)), radius=16 * s / 512, fill=WHITE)
-            circle(256, 312, 18, fill=WHITE)
-        else:
-            circle(256, 256, 62, fill=WHITE)
-    else:
-        eye_ring(_EYE)
-        circle(256, 256, 100, outline=WHITE, width=W(10))                      # the iris
-        for a, b in _LINKS:
-            d.line((P(*a), P(*b)), fill=WHITE, width=W(8))
-        for cx, cy in _NODES:                                                  # the four devices
-            circle(cx, cy, 12, outline=WHITE, width=W(8))
-        x0, y0 = P(196, 206)
-        x1, y1 = P(316, 286)
-        d.rounded_rectangle((x0, y0, x1, y1), radius=12 * k * s / 512, fill=WHITE, outline=WHITE, width=W(10))
-        d.line((P(256, 286), P(256, 308)), fill=WHITE, width=W(10))           # the monitor stand
-        d.line((P(227, 310), P(285, 310)), fill=WHITE, width=W(10))
-        d.line([P(*p) for p in _PULSE], fill=DARK_ALERT + (255,) if alert else PULSE_RED, width=W(7),
-               joint="curve")                                                  # the heartbeat
-        if alert:                                                              # the "!" badge (not shrunk)
-            u = s / 512
-            d.ellipse(((420 - 70) * u, (92 - 70) * u, (420 + 70) * u, (92 + 70) * u), fill=WHITE)
-            d.ellipse(((420 - 58) * u, (92 - 58) * u, (420 + 58) * u, (92 + 58) * u), fill=DARK_ALERT + (255,))
-            d.rounded_rectangle((411 * u, 54 * u, 429 * u, 104 * u), radius=9 * u, fill=WHITE)
-            d.ellipse(((420 - 10) * u, (124 - 10) * u, (420 + 10) * u, (124 + 10) * u), fill=WHITE)
-    return img.resize((size, size), Image.LANCZOS)
+    """Use the supplied brand throughout the GUI and tray; keep a small alert badge."""
+    import os
+    import monitor
+    from PIL import Image, ImageDraw
+    with Image.open(monitor.resource(os.path.join("web_assets", "logo.png"))) as source:
+        img = source.convert("RGBA")
+    if alert:
+        side = img.width
+        d = ImageDraw.Draw(img)
+        u = side / 512
+        d.ellipse((350*u, 12*u, 500*u, 162*u), fill="#ffffff")
+        d.ellipse((360*u, 22*u, 490*u, 152*u), fill="#fa644b")
+        d.rounded_rectangle((416*u, 45*u, 434*u, 99*u), radius=9*u, fill="white")
+        d.ellipse((416*u, 111*u, 434*u, 129*u), fill="white")
+    return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
-TRAY_SIZE = 32          # the simple eye drawing; Windows shrinks it to 16 or 24 px without losing detail
+TRAY_SIZE = 32          # Windows tray icon
 
 
 def save_ico(path):
     """The program icon for Windows (.exe, shortcut, title bar): one file with every size Windows asks for,
-    each drawn at its own size (so 16 to 24 px get the simpler drawing)."""
+    each rendered from the supplied brand."""
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     frames = [make_icon(False, s) for s in sizes]
     frames[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
@@ -183,7 +101,7 @@ class Tray:
         return self.icon is not None
 
     def set_count(self, count):
-        """Red icon while count > 0 (open incidents)."""
+        """Show the alert badge while count > 0 (open incidents)."""
         was, self.count = self.count, count
         if self.icon is None or (count == was and self.icon.title == self._title()):
             return

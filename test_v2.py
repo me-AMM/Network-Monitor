@@ -365,7 +365,7 @@ with open(web.ACTION_LOG, encoding="utf-8") as f:
 fav, logo = web.app.test_client().get("/favicon.ico"), web.app.test_client().get("/logo.png")    # no login
 check("web: the browser tab icon and the header logo load without a login",
       fav.status_code == 200 and fav.data[:4] == b"\x00\x00\x01\x00"
-      and logo.status_code == 200 and logo.data[:8] == b"\x89PNG\r\n\x1a\n" and 'src="/logo.png"' in home)
+      and logo.status_code == 200 and logo.data[:8] == b"\x89PNG\r\n\x1a\n" and 'src="/logo.png?v=2"' in home)
 
 # ---- dashboards (this week and one page per device)
 import dashboard

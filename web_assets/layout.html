@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{% if refresh %}<meta http-equiv="refresh" content="10;url={{ refresh_url }}">{% endif %}
+<title>Network Monitor</title><link rel="icon" href="/favicon.ico?v=2"><link rel="stylesheet" href="/web.css"></head>
+<body class="{{ 'app-shell' if user else 'public-shell' }}">
+<header class="site-header"><a class="brand" href="/"><img src="/logo.png?v=2" alt=""> <span>Network Monitor</span></a>
+{% if user %}<div class="account"><span>{{ user }} <small>{{ role }}</small></span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ token }}"><button>Log out</button></form></div>
+{% else %}<nav aria-label="Main navigation"><a href="/" class="{{ 'on' if tab=='landing' }}">Home</a><a href="/features" class="{{ 'on' if tab=='features' }}">Features</a><a href="/about" class="{{ 'on' if tab=='about' }}">About</a><a class="btn primary" href="/login">Log in</a></nav>{% endif %}
+</header>
+{% if user %}<div class="workspace"><aside><nav aria-label="Monitoring navigation">
+{% if role == 'admin' %}<a href="/admin/dashboard" class="{{ 'on' if tab=='dash' }}">Dashboard</a>{% endif %}
+<a href="/" class="{{ 'on' if tab=='home' }}">Devices</a>
+{% if role=='admin' %}<a href="/admin/scans" class="{{ 'on' if tab=='scans' }}">Scan details</a><a href="/admin/incidents" class="{{ 'on' if tab=='inc' }}">Incidents</a><a href="/admin/devices" class="{{ 'on' if tab=='dev' }}">Edit devices</a><a href="/admin/users" class="{{ 'on' if tab=='users' }}">Passwords</a>{% endif %}
+</nav></aside><main class="content">{{ body|safe }}</main></div>
+{% else %}<main class="public-content {{ 'landing' if tab in ('landing', 'features', 'about') else 'auth' }}">{{ body|safe }}</main><footer>Network Monitor · Network visibility and security monitoring</footer>{% endif %}
+</body></html>

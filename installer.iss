@@ -18,7 +18,7 @@
 ; normal formats (no encryption). See ProtectFolder below.
 
 #define AppName "Network Monitor"
-#define AppVersion "4.1.0"
+#define AppVersion "4.2.0"
 #define AppPublisher "Project 76"
 #define ExeName "NetworkMonitor.exe"
 #define TaskName "Network Monitor"
