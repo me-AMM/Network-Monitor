@@ -15,7 +15,7 @@
 
 & {
 $Version        = '4.2.0'
-$ExpectedSha256 = 'PENDING: run build.bat to pin the 4.2.0 setup file'
+$ExpectedSha256 = '587BE6CB93F9EAFC76748FC8B51449DB8FFAED2C5ED5C7E18304213A345C8D54'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'Continue'
