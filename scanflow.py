@@ -35,8 +35,8 @@ def build_result(name, ip, scan):
               "incidents": [], "opened": [], "problem": ""}
     try:
         result["incidents"] = scan_incidents.process_scan(name, scan, findings, result["opened"])
-    except (PermissionError, OSError):
-        result["problem"] = "Cannot write to incident_reports.csv. Close it in Excel."
+    except OSError:
+        result["problem"] = "Could not record the incidents. Check the free disk space. The next scan tries again."
     return result
 
 

@@ -42,8 +42,18 @@ class MonitorWorker(threading.Thread):
         self.events.put(("alert", text))
 
     def _fresh(self, name):
-        return {"status": "not_checked", "time": "never", "prev_status": None,
-                "prev_time": None, "incident": monitor.get_open_incident(name)}
+        try:
+            incident = monitor.get_open_incident(name)
+        except OSError:                        # the file cannot be read now; the first check fills this in
+            incident = None
+        return {"status": "not_checked", "time": "never", "prev_status": None, "prev_time": None, "incident": incident}
+
+    def _save_waiting(self):
+        """Writes incidents that could not be saved earlier (incident_reports.csv was open in Excel)."""
+        try:
+            monitor.flush_pending()
+        except OSError:
+            pass                               # still not possible: tried again next round
 
     def _snapshot(self, name, ip):
         return dict(self.states[name], name=name, ip=ip)
@@ -77,8 +87,8 @@ class MonitorWorker(threading.Thread):
                 try:
                     monitor.resolve_incident(name, monitor.now(),
                                              "Closed because the device was changed or removed", incident_type=None)
-                except PermissionError:
-                    self._alert("Cannot write to incident_reports.csv. Close it in Excel.")
+                except OSError:
+                    self._alert(f"Could not close the incidents of {name}. Check the free disk space.")
                 self.states.pop(name, None)
                 self.swept.discard(name)
         for name, ip in new_devices:
@@ -126,6 +136,7 @@ class MonitorWorker(threading.Thread):
 
     # ---- one round of checks
     def _round(self):
+        self._save_waiting()
         devices = list(self.devices)
         if not devices:
             self.events.put(("round", self.round_no, monitor.now()))
@@ -149,10 +160,12 @@ class MonitorWorker(threading.Thread):
                 st["prev_status"], st["prev_time"] = before, st["time"]
             st["status"], st["time"] = result, ts
             monitor.log_change(name, ip, before, result, ts)
+            before_rules = st.pop("retry", before)
             try:
-                st["incident"] = monitor.apply_incident_rules(name, ip, before, result, ts)
-            except PermissionError:
-                self._alert("Cannot write to incident_reports.csv. Close it in Excel.")
+                st["incident"] = monitor.apply_incident_rules(name, ip, before_rules, result, ts)
+            except OSError:                    # not even the journal could be written: try again next round
+                st["retry"] = before_rules
+                self._alert("Could not record an incident. It will be tried again. Check the free disk space.")
             if result == "reachable":
                 self.swept.discard(name)
             elif before != "no_response" and name not in self.swept:
@@ -216,7 +229,6 @@ class MonitorWorker(threading.Thread):
 
     def run(self):
         try:
-            monitor.initialize_incident_report()
             try:
                 monitor.archive_old()
             except (PermissionError, OSError):
@@ -245,4 +257,5 @@ class MonitorWorker(threading.Thread):
                 self.wake.wait(timeout=max(0.05, next_round - time.time()))
                 self.wake.clear()
         finally:
+            self._save_waiting()
             monitor.log_text(f"=== Monitor stopped {monitor.now()} ===")

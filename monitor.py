@@ -1,4 +1,4 @@
-import csv, glob, os, re, shutil, subprocess, sys, threading, time
+import csv, glob, json, os, re, shutil, subprocess, sys, threading, time
 from datetime import datetime, timedelta
 
 import csv_safe, events            # spreadsheet-safe cells (NM-SEC-03) and the tamper-evident log (NM-SEC-04)
@@ -171,8 +171,8 @@ def _append(path, text):
     try:
         with open(path, "a", encoding="utf-8") as f:
             f.write(text)
-    except PermissionError:
-        warn(f"Cannot write to {os.path.basename(path)}. Close it in Excel.")
+    except OSError:
+        warn(f"Cannot write to {os.path.basename(path)}. Close it in Excel, or check the free disk space.")
 
 
 def append_text(path, text):
@@ -233,8 +233,19 @@ def log_summary(rows, ts=None):
 # ---------------------------------------------------------------- incidents
 # incident_reports.csv stays the source of truth. A copy is kept in memory and is read again only when the
 # file changes on disk (for example someone edited it). Every change is written to the file straight away.
+#
+# When the file cannot be written (open in Excel, disk full), the change waits in incident_pending.json and is
+# tried again every round. Only the app's own changes wait there, never whole copies of the list, so an edit
+# made outside the app in the meantime stays visible to the integrity check.
+#   new      rows to add
+#   changed  {incident id: {field: new value}}
+#   archive  rows to move to incident_archive.csv
+# Applying the same change twice does no harm, so a crash halfway is safe.
 
 _cache = {"rows": None, "stamp": None, "path": None}
+_pending = {"new": [], "changed": {}, "archive": []}
+LOCKED = ("Cannot write to incident_reports.csv. Close it in Excel. The incidents are recorded and will be "
+          "saved to the file as soon as it is free.")
 _version = [0]
 
 
@@ -308,9 +319,92 @@ def _read_file(path):
     return rows, old_format
 
 
+def _pending_file():
+    return os.path.join(os.path.dirname(INCIDENT_FILE), "incident_pending.json")
+
+
+def _load_pending():
+    """At start-up: the changes that could not be written before the program was closed."""
+    _pending.update(new=[], changed={}, archive=[])
+    path = _pending_file()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        _pending.update(new=list(data["new"]), changed=dict(data["changed"]), archive=list(data["archive"]))
+    except FileNotFoundError:
+        pass
+    except (ValueError, KeyError, TypeError):
+        warn("incident_pending.json is damaged and was kept as incident_pending.json.damaged.")
+        os.replace(path, path + ".damaged")
+
+
+def _with_pending(rows):
+    """The rows of incident_reports.csv with the waiting changes applied."""
+    ids = {r["incident_id"] for r in rows}
+    rows = rows + [r for r in _pending["new"] if r["incident_id"] not in ids]
+    gone = {r["incident_id"] for r in _pending["archive"]}
+    return [dict(r, **_pending["changed"].get(r["incident_id"], {})) for r in rows if r["incident_id"] not in gone]
+
+
+def _archived_rows():
+    """incident_archive.csv plus the rows still waiting to be written there."""
+    rows = _read_file(ARCHIVE_FILE)[0] if os.path.exists(ARCHIVE_FILE) else []
+    ids = {r["incident_id"] for r in rows}
+    return rows + [r for r in _pending["archive"] if r["incident_id"] not in ids]
+
+
+def _forget_pending_file():
+    try:
+        os.remove(_pending_file())
+    except OSError:                                   # normally there is no such file; if it is in use: next round
+        pass
+
+
+def flush_pending():
+    """Tries to write the waiting changes to the CSV files. Returns True when nothing is waiting any more."""
+    with FILE_LOCK:
+        if _cache["rows"] is None:
+            _rows()                                   # also loads incident_pending.json
+        if not any(_pending.values()):
+            _forget_pending_file()
+            return True
+        try:
+            if _pending["archive"]:
+                _write_all(_archived_rows(), ARCHIVE_FILE)     # archive first, so no row is ever in neither file
+            _write_all(_rows())
+        except OSError:
+            return False
+        _pending.update(new=[], changed={}, archive=[])
+        _cache["stamp"] = _stamp()
+        _forget_pending_file()
+        return True
+
+
+def _save_change(new=(), changed=None, archive=()):
+    """Every change to the incident list goes through here (after it was written to the journal)."""
+    _pending["new"] += new
+    for iid, fields in (changed or {}).items():
+        _pending["changed"].setdefault(iid, {}).update(fields)
+    _pending["archive"] += archive
+    _cache["rows"] = _with_pending(_cache["rows"])
+    _version[0] += 1
+    if flush_pending():
+        return
+    warn(LOCKED)
+    path = _pending_file()
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(_pending, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        warn("The newest incidents are only in memory. Check the free disk space before closing the program.")
+
+
 def _rows():
     """The cached incident list (do not change it, use the functions below)."""
     with FILE_LOCK:
+        if _cache["path"] != INCIDENT_FILE or _cache["rows"] is None:
+            _load_pending()
         initialize_incident_report()
         stamp = _stamp()
         if _cache["rows"] is None or _cache["path"] != INCIDENT_FILE or stamp != _cache["stamp"]:
@@ -319,16 +413,11 @@ def _rows():
                 try:
                     _write_all(rows)
                     stamp = _stamp()
-                except PermissionError:
+                except OSError:
                     warn("Cannot update incident_reports.csv. Close it in Excel.")
-            _cache.update(rows=rows, stamp=stamp, path=INCIDENT_FILE)
+            _cache.update(rows=_with_pending(rows), stamp=stamp, path=INCIDENT_FILE)
             _version[0] += 1
         return _cache["rows"]
-
-
-def _commit(rows):
-    _cache.update(rows=rows, stamp=_stamp(), path=INCIDENT_FILE)
-    _version[0] += 1
 
 
 def generate_incident_id():
@@ -356,7 +445,6 @@ def create_incident(device_name, ip_address, ts, details="No ping response after
     with FILE_LOCK:
         if get_open_incident(device_name, incident_type):      # one issue = one incident
             return None
-        rows = _rows()
         incident = {
             "incident_id": generate_incident_id(),
             "device_name": device_name,
@@ -370,9 +458,7 @@ def create_incident(device_name, ip_address, ts, details="No ping response after
             "found_by": found_by,
         }
         events.incident_event("INCIDENT_OPENED", incident)       # the journal first, then the CSV file
-        with open(INCIDENT_FILE, "a", newline="", encoding="utf-8") as file:
-            csv.DictWriter(file, fieldnames=FIELDS).writerow(_safe_row(incident))
-        _commit(rows + [incident])
+        _save_change(new=[incident])
     _tell("opened", [incident])
     return incident["incident_id"]
 
@@ -382,9 +468,8 @@ def resolve_incident(device_name, ts, details="Device is responding to ping agai
     """Closes open incidents of this device. incident_type=None closes every type; details=None keeps the old text.
     found_by (a tuple like ("Quick",)) limits it to incidents found that way."""
     with FILE_LOCK:
-        rows = [dict(r) for r in _rows()]
         closed = []
-        for incident in rows:
+        for incident in get_incident_reports():
             if (incident["device_name"] == device_name and incident["status"] == "Open"
                     and (incident_type is None or incident["incident_type"] == incident_type)
                     and (found_by is None or incident["found_by"] in found_by)):
@@ -393,12 +478,11 @@ def resolve_incident(device_name, ts, details="Device is responding to ping agai
                 if details is not None:
                     incident["details"] = details
                 closed.append(incident)
-        for incident in closed:                                  # the journal first, then the CSV file
-            accepted = (incident["details"] or "").endswith("Accepted as normal.")
-            events.incident_event("INCIDENT_ACCEPTED_AS_NORMAL" if accepted else "INCIDENT_RESOLVED", incident)
-        if closed:
-            _write_all(rows)
-            _commit(rows)
+        if closed:                                               # the journal first, then the CSV file
+            events.incident_events([("INCIDENT_ACCEPTED_AS_NORMAL" if (r["details"] or "").endswith("Accepted as normal.")
+                                     else "INCIDENT_RESOLVED", r) for r in closed])
+            _save_change(changed={r["incident_id"]: {k: r[k] for k in ("status", "resolved_at", "details")}
+                                  for r in closed})
     _tell("resolved", closed)
     return bool(closed)
 
@@ -425,32 +509,19 @@ def archive_old(days=ARCHIVE_AFTER_DAYS, today=None):
     """Moves resolved incidents older than `days` to incident_archive.csv. Returns how many were moved."""
     cutoff = ((today or datetime.now()) - timedelta(days=days)).strftime(TIME_FORMAT)
     with FILE_LOCK:
-        rows = _rows()
-        old = [r for r in rows if r["status"] == "Resolved" and r["resolved_at"] and r["resolved_at"] < cutoff]
+        old = [r for r in _rows() if r["status"] == "Resolved" and r["resolved_at"] and r["resolved_at"] < cutoff]
         if not old:
             return 0
-        old_ids = {r["incident_id"] for r in old}
-        keep = [r for r in rows if r["incident_id"] not in old_ids]
-        for r in old:
-            events.incident_event("INCIDENT_ARCHIVED", r)
-        new_file = not os.path.exists(ARCHIVE_FILE) or os.path.getsize(ARCHIVE_FILE) == 0
-        with open(ARCHIVE_FILE, "a", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=FIELDS)
-            if new_file:
-                writer.writeheader()
-            writer.writerows(_safe_row(r) for r in old)
-        _write_all(keep)
-        _commit(keep)
+        events.incident_events([("INCIDENT_ARCHIVED", r) for r in old])
+        _save_change(archive=old)
         return len(old)
 
 
 def get_all_incidents():
     """Archived and current incidents together (used for Export CSV)."""
     with FILE_LOCK:
-        archived = []
-        if os.path.exists(ARCHIVE_FILE):
-            archived, _ = _read_file(ARCHIVE_FILE)
-        return archived + get_incident_reports()
+        current = get_incident_reports()             # first: it also loads the waiting changes
+        return _archived_rows() + current
 
 
 def apply_incident_rules(name, ip, before, result, ts):
@@ -519,6 +590,10 @@ def main(max_rounds=None):
         while max_rounds is None or round_no < max_rounds:
             start = time.time()
             round_no += 1
+            try:
+                flush_pending()
+            except OSError:
+                pass
             for name, ip in devices:
                 st = states[name]
                 before = st["status"]
@@ -530,10 +605,12 @@ def main(max_rounds=None):
                 st["status"], st["time"] = result, ts
 
                 log_change(name, ip, before, result, ts)
+                before_rules = st.pop("retry", before)
                 try:
-                    st["incident"] = apply_incident_rules(name, ip, before, result, ts)
-                except PermissionError:
-                    warn("Cannot write to incident_reports.csv. Close it in Excel.")
+                    st["incident"] = apply_incident_rules(name, ip, before_rules, result, ts)
+                except OSError:                     # not even the journal could be written: try again next round
+                    st["retry"] = before_rules
+                    warn("Could not record an incident. It will be tried again. Check the free disk space.")
             if datetime.now().strftime("%Y%m%d%H") != hour:
                 hour = datetime.now().strftime("%Y%m%d%H")
                 log_summary([(n, ip, states[n]["status"]) for n, ip in devices])

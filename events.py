@@ -5,6 +5,7 @@ here does nothing, so the tests and the command-line tools work without a journa
 
     audit(action, actor, source, target, result, **details)   an admin action (login, device edit, rules ...)
     incident_event(action, row)                                an incident was opened, resolved or archived
+    incident_events([(action, row), ...])                      several at once: all of them are written, or none
     run_check(rows_fn)                                         verify the chain and compare it with the CSV files
 """
 import getpass
@@ -72,10 +73,13 @@ def audit(action, actor, source, target="", result="ok", **details):
 
 def incident_event(action, row):
     """row = the incident with its exact CSV fields."""
-    if JOURNAL is None:
-        return
-    JOURNAL.append("incident", action, "engine", "engine", row.get("incident_id", ""),
-                   {k: str(v) for k, v in row.items()})
+    incident_events([(action, row)])
+
+
+def incident_events(items):
+    if JOURNAL is not None:
+        JOURNAL.append_many([("incident", action, "engine", "engine", row.get("incident_id", ""),
+                              {k: str(v) for k, v in row.items()}) for action, row in items])
 
 
 def run_check(rows_fn, now_text=""):
