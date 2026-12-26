@@ -1,3 +1,18 @@
+NETWORK MONITOR - PHASE 1 BUG FIXES (not released yet)
+
+- Security: every Windows user of the PC could read the settings, password files, keys and mailbox, and could
+  forge an admin sign-in with secret.key. All data is now in the data folder, which only Administrators and
+  SYSTEM can open. The setup moves older files there and replaces the web key and HTTPS certificate. SET NEW
+  PASSWORDS after upgrading (admin, viewer, mailbox, saved email password).
+- The buttons that opened data folders in Explorer are gone. "Restore a saved device list..." replaces one.
+- Fixed: a device with no open ports was treated as switched off, so its old port incidents never closed. A scan
+  that ran out of time no longer counts as a clean scan.
+- Fixed: an outage was lost when incident_reports.csv was open in Excel, and the integrity check then reported
+  tampering. The same for resolving and archiving. A full disk no longer stops the monitor.
+- Fixed: devices with similar names ("cam 1", "cam_1") shared baselines, and a new IP address kept the old
+  baseline. Scans that finish after a device was changed or removed are thrown away.
+- New tests: test_scan_states.py, test_locked_csv.py, test_device_ids.py, test_data_dir.py. New: docs/EXPLAIN.md.
+
 NETWORK MONITOR 4.2.0 - NEW WEB PAGE DESIGN AND BRAND
 
 - New web page design: the pages now come from web_assets\ (layout, landing, features, about and mailbox

@@ -15,7 +15,7 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
 - **Risk rules:** editable `rules.csv` (port, service, meaning, risk, action) with validated upload, automatic backups, and restore.
 - **Moved-device detection:** finds a known MAC at a new IP and asks the admin to confirm (never changes the address automatically).
 - **Alerts:** email (SMTP, grouped to avoid floods), tray icon states, desktop popups.
-- **Built-in mail server and local mailbox:** starts with the app on `127.0.0.1:2525` and keeps every alert email (as `.eml` files in `mailbox\`); no mail account needed. Only the app can deliver to it (SMTP AUTH with a secret made at every start), it never relays, and other PCs cannot connect to it.
+- **Built-in mail server and local mailbox:** starts with the app on `127.0.0.1:2525` and keeps every alert email (as `.eml` files in `data\mailbox\`); no mail account needed. Only the app can deliver to it (SMTP AUTH with a secret made at every start), it never relays, and other PCs cannot connect to it.
 - **Mailbox page:** other devices read the alert emails in a browser at `https://<pc-ip>:1725`, a page separate from the monitoring website, with its own mailbox password (HTTPS only, lockout after 5 wrong passwords, 30-minute idle sign-out). The desktop window has a Mailbox window too.
 - **Interfaces:** desktop GUI (CustomTkinter), system tray, and an HTTPS web dashboard with viewer/admin roles; a server mode without a window (`python app.py --headless`).
 - **Security hardening (v4):**
@@ -38,7 +38,7 @@ It downloads `NetworkMonitor-Setup.exe` from the latest published Release, check
 
 Or download **`NetworkMonitor-Setup.exe`** from [Releases](https://github.com/me-AMM/Network-Monitor/releases) yourself:
 
-Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole app as one program (Python included), makes the shortcuts, opens the firewall ports and offers to install nmap from nmap.org. After installing, only an administrator can change the installed files (always on, for any install folder); other users can still read and run the program. Then launch **Network Monitor**, open `https://localhost:1717`, set the admin password, and add your devices. Each admin sign-in on the web page then asks for a one-time code that arrives in the app's Mailbox. Set the mailbox password in Settings > Local mailbox so other devices can read the alert emails at `https://<pc-ip>:1725`.
+Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole app as one program (Python included), makes the shortcuts, opens the firewall ports and offers to install nmap from nmap.org. Everyone can read and run the program, but its data (settings, keys, passwords, incidents, mailbox) is in a `data` folder that only administrators can open. Then launch **Network Monitor**, open `https://localhost:1717`, set the admin password, and add your devices. Each admin sign-in on the web page then asks for a one-time code that arrives in the app's Mailbox. Set the mailbox password in Settings > Local mailbox so other devices can read the alert emails at `https://<pc-ip>:1725`.
 
 ## Build it (developers)
 
@@ -53,7 +53,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Full instructions (server mode, email setup, rules, upgrading) are in [`docs/USER_GUIDE.txt`](docs/USER_GUIDE.txt). Version history is in [`CHANGELOG.txt`](CHANGELOG.txt).
+Full instructions (server mode, email setup, rules, upgrading) are in [`docs/USER_GUIDE.txt`](docs/USER_GUIDE.txt). How it works, in plain English, is in [`docs/EXPLAIN.md`](docs/EXPLAIN.md). Version history is in [`CHANGELOG.txt`](CHANGELOG.txt).
 
 ## Web interface
 
@@ -61,11 +61,11 @@ Open **https://localhost:1717** to see the public landing page. Use **Features**
 
 ## Configuration
 
-Copy `settings.example.json` to `settings.json` and `devices.example.csv` to `devices.csv`, or let the app create them on first run. For email, prefer the `NETMON_SMTP_PASSWORD` environment variable over storing the password in the file.
+Copy `settings.example.json` to `data\settings.json` and `devices.example.csv` to `data\devices.csv`, or let the app create them on first run. For email, prefer the `NETMON_SMTP_PASSWORD` environment variable over storing the password in the file.
 
 ## Tests
 
-No network needed:
+No network needed (one test scans this PC itself, 127.0.0.1, when nmap is installed):
 
 ```bat
 python selftest.py
@@ -74,6 +74,10 @@ python test_extras.py
 python test_security.py
 python test_mailbox.py
 python test_devices.py
+python test_scan_states.py
+python test_locked_csv.py
+python test_device_ids.py
+python test_data_dir.py
 ```
 
 ## Tech

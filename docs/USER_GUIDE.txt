@@ -16,22 +16,25 @@ INSTALL IT (what most people do)
    When nmap is missing it offers to install it from the official source (nmap.org, needs internet); the Nmap
    and Npcap installers then ask a few questions. Nmap is not inside the setup: its Npcap driver may not be
    given away inside other programs under its free license.
-   PROTECTED FILES (always on): after installing, only an administrator can change, add or delete anything in
-   the program folder (the program, settings, devices, incidents, journal, mailbox, certificate and password
-   files). The app itself still saves its data because it always runs as Administrator. This holds for any
-   install folder you choose. Other users can still read and run the program (Windows needs that to start
-   it from a shortcut). If the protection cannot be applied, the setup says so in a red warning.
+   PROTECTED FILES (always on, for any install folder you choose):
+   - The program folder: everyone can read and run the program (Windows needs that to start it from a
+     shortcut), only an administrator can change it.
+   - The data folder inside it (settings, devices, incidents, journal, mailbox, keys and password files): only
+     administrators can open it. The app can, because it always runs as Administrator.
+   If the protection cannot be applied, the setup says so in a red warning.
    "Start Network Monitor in the tray when I log in" makes a scheduled task that starts it as Administrator
    without a prompt (Windows blocks programs that need Administrator rights in the Startup folder).
    Windows may warn about a program from an unknown publisher (the setup is not signed): choose
    More info > Run anyway.
-   Check the protection: sign in as a standard (non-admin) user and try to save a change to a file in the
-   program folder: Windows answers "Access is denied". As an administrator, see who may do what with
-     icacls "C:\Program Files\Network Monitor"
-   (only Administrators and SYSTEM have F = full control; Users have RX = read and run).
+   Check the protection: sign in as a standard (non-admin) user and open the data folder: Windows refuses. As
+   an administrator, see who may open it with
+     icacls "C:\Program Files\Network Monitor\data"
+   (only Administrators and SYSTEM may be listed).
+   Do not press "Continue" when Explorer offers access to the data folder: Windows then gives your normal
+   account permanent access. The app closes the folder again at its next start.
 2. Start the app with the "Network Monitor" shortcut (it asks for Administrator rights so nmap can detect
-   operating systems and MAC addresses). Your devices, incidents, settings and logs are kept in the install
-   folder, next to the program.
+   operating systems and MAC addresses). Your devices, incidents, settings and logs are kept in the data
+   folder inside the install folder.
 3. To remove it: Settings > Apps, or the "Uninstall Network Monitor" Start-menu entry. (It leaves your data
    folder behind; an administrator can delete it.)
 
@@ -61,6 +64,15 @@ The first start without a window needs two things you would otherwise do in the 
     python app.py --set-password admin           the web page admin password (also: viewer)
     python app.py --headless --allow-scans       the one-time permission to scan (only devices you own or may test)
 Then add the devices on the web page (Edit devices). Deep scans and baselines are started from the window.
+
+UPGRADING FROM VERSION 4.2.0 OR OLDER
+- Quit the app (tray icon > Quit), then run the new setup. It moves your data to the private data folder.
+- In older versions every Windows user of the PC could read the data. So the app makes a new web page key and a
+  new HTTPS certificate: everyone is signed out once, and browsers warn about the certificate again.
+- SET NEW PASSWORDS: admin, viewer and mailbox, and the email account if its password was saved in the app.
+- Copies you made yourself in the program folder under other names are not moved. Delete them.
+- To go back to 4.2.0: quit the app, copy everything from data\ into the program folder as administrator, and
+  run the 4.2.0 setup. Every Windows user can then read those files again.
 
 UPGRADING FROM VERSION 1
 - Close the old app. Copy these from the old folder into this one (the ones that exist):
@@ -121,7 +133,7 @@ EMAIL ALERTS
   and test it with:  python app.py --test-email
   To keep the password out of the file, leave smtp_password empty and set the NETMON_SMTP_PASSWORD environment
   variable for the Windows user that runs the app.
-- settings.json holds the mail password, so keep the program folder private.
+- settings.json holds the mail password, so never copy it to a shared place.
 
 LOCAL MAILBOX (built-in mail server)
 - The app starts its own small mail server every time it starts. Every alert email (each new incident, a
@@ -135,7 +147,7 @@ LOCAL MAILBOX (built-in mail server)
   should read the alerts; they do not need the web page's admin or viewer password, and the mailbox password
   does not open the web page. Each message can be downloaded as an .eml file, which mail programs such as
   Outlook or Thunderbird open.
-- The messages are the .eml files in the mailbox\ folder. The newest 1,000 are kept.
+- The messages are the .eml files in data\mailbox\. The newest 1,000 are kept.
 - With "Send email alerts" on as well, every alert goes to the local mailbox AND to the addresses in "Send to".
 - Safety: the mail server listens on this PC only (127.0.0.1, port 2525), so no other PC can connect to it.
   It only accepts mail from the app itself (it asks for a password, a random secret made at every start and
@@ -218,6 +230,9 @@ INCIDENTS FROM SCANS
   new just because it looks at fewer ports than a Deep scan.
 - A Quick scan closes only incidents a Quick scan found, and only for ports it looks at. It never closes
   anything a Deep scan found. A Deep scan can close any incident. "Accept as normal" also closes them.
+- A scan that was cut short, or a device that did not answer, never closes an incident.
+- If you type a new IP address for a device, it starts with a new normal state, because it may be another
+  device. After a confirmed move (next chapter) it keeps the old one.
 - The "Found by" column says whether ping, a Quick scan or a Deep scan found the problem.
 
 A DEVICE THAT MOVED TO A NEW ADDRESS
@@ -229,7 +244,7 @@ A DEVICE THAT MOVED TO A NEW ADDRESS
 - This only works for devices on this PC's own network: MAC addresses are not visible through a router.
 
 RULES (known risky services and ports covered)
-- rules.csv (next to app.py) lists the known risky services and ports covered: about 196 ports.
+- rules.csv (in the data folder) lists the known risky services and ports covered: about 196 ports.
   Columns: port, service, title, meaning, risk, opens_incident, action.
   risk is High, Medium, Low or Unverified. opens_incident is yes or no.
   A port that is not in the list is shown as "Unverified". Unknown never means safe.
@@ -244,18 +259,25 @@ RULES (known risky services and ports covered)
   The newest 20 copies are kept; older ones are deleted.
 - Restore previous rules (Rules button): choose a saved copy and press Restore selected. The current rules
   are copied to the backups folder first, so a restore can be undone the same way.
-- Tip: open rules.csv in Excel, change it, and save it as "CSV UTF-8". Do not start a text with = + - or @.
+- Tip: make your changes in Excel, save them as "CSV UTF-8" and use Upload rules. Do not start a text with = + - or @.
 
 FILES AND LOGS
+Everything here except the two .exe files is in the data folder. Only administrators can open it. To work with the
+incidents in Excel, use Export CSV. If incident_reports.csv is open in Excel anyway, new incidents are still
+recorded and alerted, and are written to the file when Excel closes it.
 - devices.csv            the devices (name, IP address)
 - backups\devices\       a copy of devices.csv from before every Upload device list or Empty device list
                          (newest 20 kept); upload a copy again to get that list back
 - incident_reports.csv   open and recent incidents (kept forever; the app keeps a copy in memory)
+- incident_pending.json  only while incident_reports.csv cannot be written: the changes that wait for it
 - incident_archive.csv   resolved incidents older than 90 days are moved here once a day
 - monitor_log.txt        today's status log: only changes, plus a short summary every hour
 - monitor_log.csv        the same as a spreadsheet (event = change or hourly)
 - logs\                  older days of both logs; deleted after 14 days
-- scans\                 the latest Quick and Deep result and both baselines per device
+- scans\                 the latest Quick and Deep result and both baselines per device, named after the device's ID
+                         (device_ids.json says which ID belongs to which device)
+- migration.json         what was moved here from version 4.2.0 or older
+- older_files\           only if two versions of a file were found during an upgrade: the second one
 - backups\rules\         saved copies of rules.csv
 - admin_actions.log      what web admins did (short text list; the full audit trail is in journal\)
 - journal\events.jsonl   the tamper-evident log of incidents and admin actions (do not edit it)
@@ -272,6 +294,7 @@ FILES YOU CAN EDIT
 - device_types.csv   keywords that decide the device type guess
 
 TESTS AND TOOLS
+- python test_scan_states.py, test_locked_csv.py, test_device_ids.py, test_data_dir.py   the Phase 1 fixes
 - python selftest.py   checks the scan chain using the sample scans (no network needed)
 - python test_v2.py    checks the version 2 features and the dashboards (no network needed)
 - python test_extras.py  checks email alerts, the tray, settings, server mode and the Windows parts (ping, arp -a)
