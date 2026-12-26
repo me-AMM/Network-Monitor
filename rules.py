@@ -1,15 +1,22 @@
-"""Matches open ports to the rules table and returns plain-English findings.
+"""Matches open ports to the rules and returns plain-English findings.
 
-rules.csv lists the known risky services and ports covered. Upload merges a new file into it (same port
-replaces the old row, new ports are added). Before every change the old file is copied to
-backups\\rules\\rules_YYYY-MM-DD_HHMMSS.csv and the newest 20 copies are kept.
+There are two tables, so an upgrade can improve the first one without touching the second:
+    rules.csv             the built-in rules. They ship inside the program and are replaced by every upgrade.
+    data\\my_rules.csv     only the rules you added or changed. For the same port, your rule wins.
+
+Upload adds rules to my_rules.csv. Before every change the old file is copied to
+backups\\rules\\my_rules_YYYY-MM-DD_HHMMSS.csv and the newest 20 copies are kept.
+Version 4.2.0 and older kept one mixed table in data\\rules.csv. _upgrade_old_table() picks your changes out of it.
 """
 import csv, glob, io, os, shutil
 from datetime import datetime
 
-import monitor
+import events, monitor
 
-RULES_FILE = monitor.data_file("rules.csv")             # next to app.py, or next to NetworkMonitor.exe
+BUILTIN_FILE = os.path.join(monitor.BUNDLE_DIR, "rules.csv")
+V420_FILE = os.path.join(monitor.BUNDLE_DIR, "rules_v420.csv")     # the table as 4.2.0 shipped it, to recognise your changes
+USER_FILE = os.path.join(monitor.DATA_DIR, "my_rules.csv")
+OLD_FILE = os.path.join(monitor.DATA_DIR, "rules.csv")
 BACKUP_DIR = os.path.join(monitor.DATA_DIR, "backups", "rules")
 KEEP_BACKUPS = 20
 COLUMNS = ["port", "service", "title", "meaning", "risk", "opens_incident", "action"]
@@ -22,30 +29,97 @@ MAX_ROWS = 5000
 _cache = {"stamp": None, "rules": {}}
 
 
-def load_rules():
-    """{port: row}. Read again only when rules.csv changed."""
+class RulesError(Exception):
+    """The rules cannot be used. Nobody may conclude from this that a device is safe."""
+
+
+def forget():
+    """The next load_rules() reads the files again."""
+    _cache["stamp"] = None
+
+
+def _stamp(path):
     try:
-        st = os.stat(RULES_FILE)
-        stamp = (st.st_mtime_ns, st.st_size)
+        st = os.stat(path)
+        return path, st.st_mtime_ns, st.st_size
     except OSError:
-        return {}
+        return path, None, None
+
+
+def _read(path):
+    """The rows of one of our own files. A file with a mistake is refused, never half used."""
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            rows, problems = _parse(f.read())
+    except (OSError, UnicodeDecodeError) as e:
+        raise RulesError(f"{os.path.basename(path)} could not be read ({e}).")
+    if problems:
+        raise RulesError(f"{os.path.basename(path)} has a mistake. {problems[0]}")
+    return rows
+
+
+def _user_rows():
+    return _read(USER_FILE) if os.path.exists(USER_FILE) else []
+
+
+def load_rules():
+    """{port: row}: the built-in rules with yours on top. Read again only when a file changed. May raise RulesError."""
+    if os.path.exists(OLD_FILE):
+        _upgrade_old_table()
+    stamp = (_stamp(BUILTIN_FILE), _stamp(USER_FILE))
     if stamp != _cache["stamp"]:
-        rules = {}
-        try:
-            with open(RULES_FILE, newline="", encoding="utf-8-sig") as f:
-                for r in csv.DictReader(f):
-                    try:
-                        rules[int(r["port"])] = r
-                    except (ValueError, KeyError, TypeError):
-                        continue
-        except OSError:
-            return _cache["rules"]
-        _cache.update(stamp=stamp, rules=rules)
+        table = {int(r["port"]): r for r in _read(BUILTIN_FILE)}
+        if not table:
+            raise RulesError("The built-in rules are empty.")
+        table.update({int(r["port"]): r for r in _user_rows()})
+        _cache.update(stamp=stamp, rules=table)
     return _cache["rules"]
 
 
 def count():
-    return len(load_rules())
+    """How many ports have a rule (for the screens). 0 when the rules cannot be used."""
+    try:
+        return len(load_rules())
+    except RulesError:
+        return 0
+
+
+# ---------------------------------------------------------------- your rules, separate from the built-in ones
+
+def _own_rows(rows, table_file):
+    """The rows that differ from the built-in table in `table_file`, as {port: row}."""
+    builtin = {r["port"]: r for r in _read(table_file)}
+    return {r["port"]: r for r in rows if r != builtin.get(r["port"])}
+
+
+def _changes_of_old_table(rows):
+    """What the user changed in a whole table of 4.2.0. A deleted rule becomes a rule that opens no incidents,
+    because leaving it out would bring the incidents back."""
+    own, there = _own_rows(rows, V420_FILE), {r["port"] for r in rows}
+    for r in _read(V420_FILE):
+        if r["port"] not in there and r["opens_incident"] == "yes":
+            own[r["port"]] = dict(r, opens_incident="no")
+    return own
+
+
+def _upgrade_old_table():
+    """Once: saves the user's changes in my_rules.csv, then moves the old table to the backups."""
+    try:
+        with open(OLD_FILE, encoding="utf-8-sig", newline="", errors="replace") as f:
+            rows, problems = _parse(f.read())
+        # A rule with a mistake is neither changed nor deleted: the built-in one is used.
+        bad = {p.split("(port ")[1].split(")")[0] for p in problems if "(port " in p}
+        own = {port: r for port, r in _changes_of_old_table(rows).items() if port not in bad} if rows else {}
+        own.update({r["port"]: r for r in _user_rows()})
+        if own:
+            _write(own.values(), USER_FILE)
+        os.replace(OLD_FILE, _backup_name("rules_"))
+    except OSError as e:
+        raise RulesError(f"Your changed rules could not be moved to my_rules.csv ({e}).")
+    if problems:
+        monitor.warn("Some of your old rules had a mistake, so the built-in rules are used there. The old table is in the "
+                     f"rule backups. First problem: {problems[0]}")
+    events.audit("RULES_UPGRADED", "system", "local", kept=len(own), problems=len(problems))
 
 
 def evaluate(scan):
@@ -89,18 +163,22 @@ def check_file(path):
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return None, ["The file is not saved as UTF-8 text. In Excel use Save As > CSV UTF-8."]
-    return check_text(text)
+    rows, problems = _parse(text)
+    if not rows and not problems and not _is_own_backup(path):
+        problems = ["The file has a header but no rules."]
+    return (None, problems) if problems else (rows, [])
 
 
-def check_text(text):
+def _parse(text):
+    """Returns (the rows without a mistake, the problems)."""
     problems = []
     reader = csv.reader(io.StringIO(text))
     try:
         header = next(reader)
     except StopIteration:
-        return None, ["The file is empty."]
+        return [], ["The file is empty."]
     except csv.Error as e:
-        return None, [f"Row 1: the file is not a valid CSV file ({e})."]
+        return [], [f"Row 1: the file is not a valid CSV file ({e})."]
     header = [h.strip().lower() for h in header]
     missing = [c for c in COLUMNS if c not in header]
     extra = [h for h in header if h and h not in COLUMNS]
@@ -110,7 +188,7 @@ def check_text(text):
     if extra:
         problems.append(f"Row 1 (header): unknown column{'s' if len(extra) > 1 else ''} {', '.join(extra)}.")
     if problems:
-        return None, problems
+        return [], problems
     pos = {c: header.index(c) for c in COLUMNS}
     rows, seen = [], {}
     try:
@@ -126,6 +204,7 @@ def check_text(text):
                 continue
             cells = cells + [""] * (len(header) - len(cells))
             row = {c: cells[pos[c]].strip() for c in COLUMNS}
+            found_before = len(problems)
             label = f"Row {line_no}" + (f" (port {row['port']})" if row["port"] else "")
             bad = lambda col, why: problems.append(f"{label}, column {col}: {why}")
             if not row["port"].isdigit() or not 1 <= int(row["port"]) <= 65535:
@@ -151,12 +230,11 @@ def check_text(text):
                 bad("opens_incident", f"'{row['opens_incident']}' must be yes or no.")
             else:
                 row["opens_incident"] = row["opens_incident"].lower()
-            rows.append(row)
+            if len(problems) == found_before:
+                rows.append(row)
     except csv.Error as e:
         problems.append(f"Row {reader.line_num}: the file is not a valid CSV file ({e}).")
-    if not rows and not problems:
-        problems.append("The file has a header but no rules.")
-    return (None, problems) if problems else (rows, [])
+    return rows, problems
 
 
 # ---------------------------------------------------------------- backups, merge and restore
@@ -170,18 +248,27 @@ def _write(rows, path):
     os.replace(tmp, path)
 
 
-def backup():
-    """Copies the current rules.csv into the backups folder. Returns the copy's path (or None if no rules file)."""
-    if not os.path.exists(RULES_FILE):
-        return None
+def _backup_name(prefix):
     os.makedirs(BACKUP_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    target = os.path.join(BACKUP_DIR, f"rules_{stamp}.csv")
-    n = 2
+    target, n = os.path.join(BACKUP_DIR, f"{prefix}{stamp}.csv"), 2
     while os.path.exists(target):
-        target = os.path.join(BACKUP_DIR, f"rules_{stamp}_{n}.csv")
+        target = os.path.join(BACKUP_DIR, f"{prefix}{stamp}_{n}.csv")
         n += 1
-    shutil.copy2(RULES_FILE, target)
+    return target
+
+
+def _is_own_backup(path):
+    return os.path.basename(path).startswith("my_rules")
+
+
+def backup():
+    """Copies my_rules.csv into the backups folder (an empty table when you have no rules yet). Returns the copy's path."""
+    target = _backup_name("my_rules_")
+    if os.path.exists(USER_FILE):
+        shutil.copy2(USER_FILE, target)
+    else:
+        _write([], target)
     for old in list_backups()[KEEP_BACKUPS:]:
         try:
             os.remove(old["path"])
@@ -191,46 +278,49 @@ def backup():
 
 
 def list_backups():
-    """Newest first: [{path, name, when, rules}]."""
+    """Newest first: [{path, name, when, rules}]. rules_... files are whole tables from version 4.2.0 or older."""
     out = []
-    for path in glob.glob(os.path.join(BACKUP_DIR, "rules_*.csv")):
+    for path in glob.glob(os.path.join(BACKUP_DIR, "*rules_*.csv")):
         name = os.path.basename(path)
         try:
             with open(path, newline="", encoding="utf-8-sig") as f:
                 n = sum(1 for _ in csv.DictReader(f))
         except (OSError, csv.Error, UnicodeDecodeError):
             n = 0
-        when = name[6:-4].replace("_", " ", 1)
+        stamp = name.split("rules_", 1)[1][:-4]
+        when = stamp.replace("_", " ", 1)
         when = when[:13] + ":" + when[13:15] + ":" + when[15:] if len(when) >= 17 else when
-        out.append({"path": path, "name": name, "when": when, "rules": n, "mtime": os.path.getmtime(path)})
-    out.sort(key=lambda b: (b["name"], b["mtime"]), reverse=True)
+        out.append({"path": path, "name": name, "when": when, "rules": n, "mtime": os.path.getmtime(path), "stamp": stamp})
+    out.sort(key=lambda b: (b["stamp"], b["mtime"]), reverse=True)
     return out
 
 
 def merge_file(path):
-    """Checks `path` and merges it into rules.csv. Returns a dict:
+    """Checks `path` and adds its rules to yours. Returns a dict:
     ok=False, problems=[...]                        nothing was changed
-    ok=True, replaced=N, added=N, backup=path        rules.csv was updated"""
+    ok=True, replaced=N, added=N, backup=path        my_rules.csv was updated"""
     rows, problems = check_file(path)
     if rows is None:
         return {"ok": False, "problems": problems}
-    current = {str(p): {c: r.get(c, "") for c in COLUMNS} for p, r in load_rules().items()}
-    replaced = sum(1 for r in rows if r["port"] in current)
+    current = load_rules()
+    replaced = sum(1 for r in rows if int(r["port"]) in current)
+    own = {r["port"]: r for r in _user_rows()}
     for r in rows:
-        current[r["port"]] = r
+        own[r["port"]] = r
     saved = backup()
-    _write(current.values(), RULES_FILE)
-    _cache["stamp"] = None
+    _write(_own_rows(own.values(), BUILTIN_FILE).values(), USER_FILE)      # a copy of a built-in rule is not a change
+    forget()
     return {"ok": True, "replaced": replaced, "added": len(rows) - replaced, "backup": saved,
-            "backup_dir": BACKUP_DIR, "total": len(current)}
+            "backup_dir": BACKUP_DIR, "total": len(load_rules())}
 
 
 def restore(backup_path):
-    """Puts a backup back as rules.csv. The current file is backed up first, so a restore can be undone."""
+    """Puts back your rules from a backup. The current ones are backed up first, so a restore can be undone."""
     rows, problems = check_file(backup_path)
     if rows is None:
         return {"ok": False, "problems": problems}
+    own = rows if _is_own_backup(backup_path) else _changes_of_old_table(rows).values()
     saved = backup()
-    _write(rows, RULES_FILE)
-    _cache["stamp"] = None
-    return {"ok": True, "total": len(rows), "backup": saved, "backup_dir": BACKUP_DIR}
+    _write(own, USER_FILE)
+    forget()
+    return {"ok": True, "total": len(load_rules()), "backup": saved, "backup_dir": BACKUP_DIR}

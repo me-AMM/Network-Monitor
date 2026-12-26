@@ -38,7 +38,7 @@ class Paths(unittest.TestCase):
         for name in ("monitor", "settings", "web", "mail_web", "local_mail", "rules", "explain", "devices_io", "discovery",
                      "scanner", "scanflow", "scan_incidents", "service"):
             for key, value in vars(importlib.import_module(name)).items():
-                if (key.isupper() and isinstance(value, str) and os.path.isabs(value) and key not in ("BASE_DIR", "BUNDLE_DIR")
+                if (key.isupper() and isinstance(value, str) and os.path.isabs(value) and key not in ("BASE_DIR", "BUNDLE_DIR", "BUILTIN_FILE", "V420_FILE")
                         and value.lower().startswith(HERE.lower())):
                     wrong.append(f"{name}.{key}")
         self.assertEqual(wrong, [])

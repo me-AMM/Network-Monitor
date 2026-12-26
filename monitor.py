@@ -9,7 +9,7 @@ BUNDLE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)              # files packed insi
 
 
 def data_file(name):
-    """A file the user may change (rules.csv, device_types.csv): kept in the data folder.
+    """A file the user may change (device_types.csv): kept in the data folder.
     The program copies its built-in version there the first time."""
     path = os.path.join(DATA_DIR, name)
     if not os.path.exists(path):

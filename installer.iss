@@ -54,7 +54,7 @@ Name: "firewall"; Description: "Open the web page (1717) and mailbox page (1725)
 [Files]
 ; The whole application is this one file (Python and the packages are inside it).
 Source: "{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
-; rules.csv and device_types.csv are inside NetworkMonitor.exe, which puts an editable copy in {app}\data.
+; rules.csv and device_types.csv are inside NetworkMonitor.exe. Your own rules are in {app}\data\my_rules.csv.
 Source: "docs\USER_GUIDE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]

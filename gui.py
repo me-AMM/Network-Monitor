@@ -668,12 +668,12 @@ class RulesProblems(Dialog):
 class RestoreDialog(Dialog):
     def __init__(self, master, on_restore):
         super().__init__(master, "Restore previous rules", 640, 500,
-                         "A copy of the rules is saved before every upload or restore (the newest 20 are kept). "
+                         "A copy of your own rules is saved before every upload or restore (the newest 20 are kept). "
                          "Choose the copy to put back. The current rules are saved first, so this can be undone.")
         self.on_restore = on_restore
         self.body.grid_columnconfigure(0, weight=1)
         self.body.grid_rowconfigure(0, weight=1)
-        heads = {"when": ("Saved at", 220, True), "rules": ("Ports covered", 140, False), "file": ("File", 220, True)}
+        heads = {"when": ("Saved at", 220, True), "rules": ("Rules in the file", 140, False), "file": ("File", 220, True)}
         card, self.tree = table(self.body, tuple(heads), heads)
         card.grid(row=0, column=0, sticky="nsew")
         self.backups = {b["path"]: b for b in rules.list_backups()}
@@ -691,7 +691,7 @@ class RestoreDialog(Dialog):
             return
         b = self.backups[sel[0]]
         if not messagebox.askyesno("Restore previous rules", f"Put back the rules saved at {b['when']} "
-                                   f"({b['rules']} ports)?\n\nThe current rules are saved first.", parent=self):
+                                   f"({b['rules']} in the file)?\n\nBuilt-in rules stay. Your current rules are saved first.", parent=self):
             return
         self.destroy()
         self.on_restore(b)
@@ -1824,8 +1824,8 @@ class App(ctk.CTk):
             return
         try:
             result = rules.merge_file(path)
-        except (PermissionError, OSError) as e:
-            self._alert(f"The rules could not be saved ({e}). Close rules.csv in Excel and try again.")
+        except (OSError, rules.RulesError) as e:
+            self._alert(f"The rules could not be saved ({e}). Close my_rules.csv in Excel and try again.")
             return
         if not result["ok"]:
             events.audit("RULES_UPLOAD_REJECTED", events.desktop_actor(), "desktop", result="refused",
@@ -1853,8 +1853,8 @@ class App(ctk.CTk):
     def _do_restore(self, backup):
         try:
             result = rules.restore(backup["path"])
-        except (PermissionError, OSError) as e:
-            self._alert(f"The rules could not be restored ({e}). Close rules.csv in Excel and try again.")
+        except (OSError, rules.RulesError) as e:
+            self._alert(f"The rules could not be restored ({e}). Close my_rules.csv in Excel and try again.")
             return
         if not result["ok"]:
             RulesProblems(self, backup["path"], result["problems"])

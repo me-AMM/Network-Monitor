@@ -24,11 +24,18 @@ def _save(result):
 def build_result(name, ip, scan):
     kind = scan.get("scan_type") or DEEP
     scan["scan_type"] = kind
-    findings = rules.evaluate(scan) if scan["status"] == "ok" else []
+    findings, problem = [], ""
+    if scan["status"] == "ok":
+        try:
+            findings = rules.evaluate(scan)
+        except rules.RulesError as e:
+            problem = f"This scan was not judged and no incident was changed: {e}"
     result = {"name": name, "ip": ip, "scan": scan, "scan_type": kind, "findings": findings,
-              "device_type": explain.device_type(scan), "summary": explain.summary(scan, findings),
-              "risk": rules.highest_risk(findings) if scan["status"] == "ok" else "Scan failed",
-              "incidents": [], "opened": [], "problem": ""}
+              "device_type": explain.device_type(scan), "summary": explain.summary(scan, findings) if not problem else "The open ports could not be checked for risks.",
+              "risk": rules.highest_risk(findings) if scan["status"] == "ok" and not problem else "Scan failed",
+              "incidents": [], "opened": [], "problem": problem}
+    if problem:
+        return result
     try:
         result["incidents"] = scan_incidents.process_scan(name, scan, findings, result["opened"])
     except OSError:
@@ -86,9 +93,13 @@ def accept_baseline(name, kind):
         res = (shared.STATE["scans"].get(name) or {}).get(kind)
     if not res or res["scan"]["status"] != "ok":
         return False
+    try:
+        findings = rules.evaluate(res["scan"])
+    except rules.RulesError:
+        return False
     with device_ids.LOCK:
         scan_incidents.accept_baseline(name, res["scan"])
-        res["incidents"] = scan_incidents.process_scan(name, res["scan"], res["findings"])
+        res["incidents"] = scan_incidents.process_scan(name, res["scan"], findings)
         try:
             _save(res)
         except OSError:

@@ -17,8 +17,7 @@ monitor.LOG_FILE = os.path.join(tmp, "monitor_log.txt")
 monitor.CSV_LOG = os.path.join(tmp, "monitor_log.csv")
 monitor.LOG_DIR = os.path.join(tmp, "logs")
 scan_incidents.SCAN_DIR = scanflow.SCAN_DIR = os.path.join(tmp, "scans")
-shutil.copy(rules.RULES_FILE, os.path.join(tmp, "rules.csv"))
-rules.RULES_FILE = os.path.join(tmp, "rules.csv")
+rules.USER_FILE, rules.OLD_FILE = os.path.join(tmp, "my_rules.csv"), os.path.join(tmp, "rules.csv")
 rules.BACKUP_DIR = os.path.join(tmp, "backups", "rules")
 ok = True
 
@@ -265,7 +264,7 @@ sch.stop()
 # ---------------------------------------------------------------- rules
 print("-- rules")
 check(f"rules.csv covers {rules.count()} ports (target 170 to 210)", 170 <= rules.count() <= 210)
-all_rows, problems = rules.check_file(rules.RULES_FILE)
+all_rows, problems = rules.check_file(rules.BUILTIN_FILE)
 check("the shipped rules.csv passes the checks", all_rows and not problems)
 bad = os.path.join(tmp, "bad.csv")
 with open(bad, "w", encoding="utf-8") as f:
@@ -275,10 +274,9 @@ with open(bad, "w", encoding="utf-8") as f:
             "81,HTTP,Web,ok,Critical,maybe,Nothing\n"
             "82,HTTP,,ok,Low,no,=cmd()\n"
             "80,HTTP,Web,ok,Low,no,Nothing\n")
-before = open(rules.RULES_FILE, encoding="utf-8").read()
 res = rules.merge_file(bad)
 msgs = "\n".join(res.get("problems", []))
-check("a bad file is rejected as a whole", not res["ok"] and open(rules.RULES_FILE, encoding="utf-8").read() == before)
+check("a bad file is rejected as a whole", not res["ok"] and not os.path.exists(rules.USER_FILE))
 check("problems name the row and column", "Row 3 (port 99999), column port" in msgs and "Row 4 (port 81), column risk" in msgs
       and "Row 4 (port 81), column opens_incident" in msgs and "Row 5 (port 82), column title" in msgs
       and "Row 5 (port 82), column action" in msgs and "Row 6 (port 80), column port" in msgs)
@@ -303,7 +301,7 @@ check("only the newest 20 backups are kept", len(rules.list_backups()) == 20)
 first = rules.list_backups()[-1]
 res = rules.restore(first["path"])
 check("restore puts a backup back", res["ok"] and rules.count() == n_before + 2)
-orig = os.path.join(here, "rules.csv")
+orig = os.path.join(here, "rules_v420.csv")
 res = rules.restore(orig)
 check("restore keeps a copy of the rules it replaced", res["ok"] and rules.count() == n_before and len(rules.list_backups()) == 20)
 
