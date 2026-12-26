@@ -8,10 +8,10 @@ Upload adds rules to my_rules.csv. Before every change the old file is copied to
 backups\\rules\\my_rules_YYYY-MM-DD_HHMMSS.csv and the newest 20 copies are kept.
 Version 4.2.0 and older kept one mixed table in data\\rules.csv. _upgrade_old_table() picks your changes out of it.
 """
-import csv, glob, io, os, shutil
+import csv, glob, io, os, re, shutil
 from datetime import datetime
 
-import events, matching, monitor
+import events, matching, monitor, references
 
 BUILTIN_FILE = os.path.join(monitor.BUNDLE_DIR, "rules.csv")
 V420_FILE = os.path.join(monitor.BUNDLE_DIR, "rules_v420.csv")     # the table as 4.2.0 shipped it, to recognise your changes
@@ -20,7 +20,7 @@ OLD_FILE = os.path.join(monitor.DATA_DIR, "rules.csv")
 BACKUP_DIR = os.path.join(monitor.DATA_DIR, "backups", "rules")
 KEEP_BACKUPS = 20
 COLUMNS = ["port", "service", "title", "meaning", "risk", "opens_incident", "action"]
-OPTIONAL = ["protocol", "matches"]                      # see matching.py. Left empty: taken from the built-in rule
+OPTIONAL = ["protocol", "matches", "attack"]            # see matching.py and references.py. Left empty: taken from the built-in rule
 PROTOCOLS = ["tcp", "udp", "tcp+udp"]
 RISKS = ["High", "Medium", "Low", "Unverified"]
 ORDER = matching.ORDER
@@ -136,7 +136,7 @@ def _how_sure(port, rule, sure):
     answer = f"{name} ({seen})" if seen else name
     if sure == "Confirmed":
         text = f"Confirmed: the service answered as {answer}."
-        if port.get("extra") in ("public", "private"):
+        if name == "snmp" and port.get("extra") in ("public", "private"):
             text += f" It accepts the well-known default password '{port['extra']}'."
     elif sure == "Likely":
         text = f"Likely: the answer looks like {answer}, but nmap was not certain."
@@ -160,7 +160,8 @@ def _finding(port, table):
     label = "UDP port" if port.get("protocol") == "udp" else "port"
     rule, sure = matching.find_rule(port, table)
     out = {"port": n, "protocol": port.get("protocol") or "tcp", "where": f"{label[0].upper()}{label[1:]} {n}",
-           "confidence": sure, "sure": _how_sure(port, rule, sure)}
+           "confidence": sure, "sure": _how_sure(port, rule, sure),
+           "references": references.for_finding(port, rule, sure)}
     if rule:
         title = rule["title"] if int(rule["port"]) == n else f"{rule['title']} on {label} {n}"
         if sure == "Not confirmed" and not matching.port_is_the_warning(rule):
@@ -268,6 +269,8 @@ def _parse(text):
                 bad("protocol", f"'{row['protocol']}' must be empty or one of {', '.join(PROTOCOLS)}.")
             if len(row["matches"]) > 200 or row["matches"][:1] in ("=", "+", "-", "@"):
                 bad("matches", "must be at most 200 characters and must not start with = + - or @.")
+            if not re.fullmatch(r"(t\d{4}(\.\d{3})?(;|$))*", row["attack"]):
+                bad("attack", "must be empty or ATT&CK technique IDs such as T1021.001, separated by ; .")
             risk = next((r for r in RISKS if r.lower() == row["risk"].lower()), None)
             if risk is None:
                 bad("risk", f"'{row['risk']}' must be one of {', '.join(RISKS)}.")

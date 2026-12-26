@@ -88,10 +88,9 @@ def parse_xml(path):
             continue
         svc = p.find("service")
         get = (lambda k: (svc.get(k) or "") if svc is not None else "")
-        extra = get("extrainfo") if get("name") == "snmp" else ""          # the password (community) that worked
         scan["ports"].append({"port": int(p.get("portid", 0)), "protocol": p.get("protocol") or "tcp",
                               "service": get("name"), "product": get("product"), "version": get("version"),
-                              "method": get("method"), "tunnel": get("tunnel"), "extra": extra})         # used by matching.py
+                              "method": get("method"), "tunnel": get("tunnel"), "extra": get("extrainfo")})         # used by matching.py
     if root.find("scaninfo[@protocol='udp']") is not None:
         # An answer means open, a "nothing here" reply means closed. Everything else is unknown.
         judged = {p["port"] for p in scan["ports"]} | _closed_ports(host)

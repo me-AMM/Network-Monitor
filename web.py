@@ -607,7 +607,8 @@ def incidents_csv():
 
 
 SCAN_MACRO = """{% macro finding(f) %}<p><span class="{{ f.risk }}">{{ f.risk }}</span> &nbsp;<b>{{ f.where or 'Port ' ~ f.port }}: {{ f.title }}</b><br>
-<span class="mu"><b>Why it matters:</b> {{ f.meaning }}<br><b>How to fix it:</b> {{ f.action }}{% if f.sure %}<br><b>How sure:</b> {{ f.sure }}{% endif %}</span></p>{% endmacro %}
+<span class="mu"><b>Why it matters:</b> {{ f.meaning }}<br><b>How to fix it:</b> {{ f.action }}{% if f.sure %}<br><b>How sure:</b> {{ f.sure }}{% endif %}
+{% for r in f.references or [] %}<br><b>Reference:</b> <a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.text }}</a>{% endfor %}</span></p>{% endmacro %}
 {% macro result(s, top) %}<span style="float:right" class="{{ s.risk }}">{{ s.risk }}</span>
 <p>{{ s.summary }}</p>{% if s.problem %}<p><b>{{ s.problem }}</b></p>{% endif %}{% if s.scan.note %}<p class="mu">{{ s.scan.note }}</p>{% endif %}
 {% for f in s.findings[:top] %}{{ finding(f) }}{% endfor %}

@@ -613,6 +613,8 @@ class ResultsWindow(ctk.CTkToplevel):
             parts.append((f"Why it matters: {f['meaning']}\nHow to fix it: {f['action']}\n", ("muted",)))
             if f.get("sure"):                        # results saved by older versions do not have it
                 parts.append((f"How sure: {f['sure']}\n", ("muted",)))
+            for ref in f.get("references", ()):
+                parts.append((f"Reference: {ref['text']}\n{ref['url']}\n", ("small",)))
             parts.append(("\n", ""))
         hidden = len(findings) - len(shown)
         if hidden > 0:

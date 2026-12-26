@@ -73,7 +73,7 @@ if exist NetworkMonitor.exe del /q NetworkMonitor.exe
     --add-data "%~dp0rules.csv;." --add-data "%~dp0rules_v420.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." --add-data "%~dp0web_assets;web_assets" ^
     --collect-all customtkinter --hidden-import pystray._win32 ^
     --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin --hidden-import aiosmtpd.controller ^
-    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_mailbox --exclude-module test_security --exclude-module selftest --exclude-module testenv --exclude-module test_scan_states --exclude-module test_locked_csv --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module numpy --exclude-module yaml ^
+    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_mailbox --exclude-module test_security --exclude-module selftest --exclude-module testenv --exclude-module test_scan_states --exclude-module test_locked_csv --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module test_references --exclude-module numpy --exclude-module yaml ^
     --distpath "%~dp0." --workpath "%~dp0build" --specpath "%~dp0build" app.py
 if not exist NetworkMonitor.exe (
     echo NetworkMonitor.exe could not be built. Read the messages above.

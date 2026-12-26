@@ -10,7 +10,7 @@ How sure we are:
 The "matches" column of a rule holds words separated by ; :
     telnet     nmap's name for the service. It proves this rule, on any port
     http?      fits this rule on its own port, but proves nothing (many admin pages are just "http")
-    ~webmin    a word in the product name of a web page. It proves this rule, on any port
+    ~webmin    a word in the product text of a web page. It proves this rule, on any port
     *          the port number itself is the warning, whatever answers
 A rule without words is one of your own rules and counts for its port, like *.
 """
@@ -50,8 +50,8 @@ def _protocol_fits(rule, port):
 
 
 def _product_fits(rule, port):
-    return names(port)[-1] in WEB and any(
-        re.search(r"\b" + re.escape(w[1:]), (port.get("product") or "").lower()) for w in _words(rule) if w[0] == "~")
+    text = f"{port.get('product') or ''} {port.get('extra') or ''}".lower()
+    return names(port)[-1] in WEB and any(re.search(r"\b" + re.escape(w[1:]), text) for w in _words(rule) if w[0] == "~")
 
 
 def find_rule(port, table):
