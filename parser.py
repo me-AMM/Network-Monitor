@@ -39,10 +39,21 @@ def parse_xml(path):
     scan["ip"] = args[-1] if args else ""
     info = [s.get("services") or "" for s in root.findall("scaninfo") if (s.get("protocol") or "tcp") == "tcp"]
     scan["scanned_ports"] = ",".join(i for i in info if i)
+    # Only a completed scan of a device that answered is "ok". Every other status closes no incidents.
+    finished, hosts = root.find("runstats/finished"), root.find("runstats/hosts")
+    if finished is not None and finished.get("exit", "success") != "success":
+        scan.update(status="error", error="nmap stopped before the scan was complete.")
+        return scan
     host = root.find("host")
     state = host.find("status") if host is not None else None
+    if host is None and hosts is not None and hosts.get("up", "0") != "0":
+        scan.update(status="error", error="The device is up, but nmap gave no details about it.")
+        return scan
     if host is None or (state is not None and state.get("state") != "up"):
         scan.update(status="host_down", error="The device did not answer the scan. It may be switched off or blocking scans.")
+        return scan
+    if host.get("timedout") == "true":
+        scan.update(status="timeout", error="The device is up, but it answered too slowly and the scan ran out of time.")
         return scan
     for a in host.findall("address"):
         if a.get("addrtype") == "ipv4":

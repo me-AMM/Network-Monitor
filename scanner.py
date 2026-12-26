@@ -2,6 +2,8 @@
 
 Quick scan: the 200 most common TCP ports, light version check, no DNS, no OS detection. A few seconds per device.
 Deep scan:  the 1,000 most common TCP ports, full version check and OS detection (as Administrator). On demand only.
+
+Do not add nmap's --open option: it leaves out devices without open ports, so they look switched off.
 """
 import glob, ipaddress, json, os, shutil, subprocess, sys, threading, time
 
@@ -12,8 +14,8 @@ NMAP_PATHS = [r"C:\Program Files (x86)\Nmap\nmap.exe", r"C:\Program Files\Nmap\n
 
 QUICK, DEEP = "Quick", "Deep"
 QUICK_ARGS = ["-sV", "--version-light", "--top-ports", "200", "-n", "--max-retries", "1",
-              "--host-timeout", "90s", "--open", "-T4"]
-DEEP_ARGS = ["-sV", "--open", "-T4", "--host-timeout", "240s"]
+              "--host-timeout", "90s", "-T4"]
+DEEP_ARGS = ["-sV", "-T4", "--host-timeout", "240s"]
 TIMEOUT = {QUICK: 120, DEEP: 300}          # seconds before the app stops a stuck nmap
 
 # How many nmap runs may work at the same time. One run per device keeps results coming in as each device

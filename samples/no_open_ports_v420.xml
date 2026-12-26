@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sT -n -p 1753 --open -oX x.xml 192.168.1.30">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="1753"/>
+<runstats><finished exit="success"/><hosts up="1" down="0" total="1"/></runstats></nmaprun>
