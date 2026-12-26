@@ -59,6 +59,7 @@ def check_build(out_file):
         ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
         ("tray icon (pystray)", lambda d: __import__("pystray._win32")),
         ("window (customtkinter)", lambda d: __import__("customtkinter")),
+        ("built-in rules", lambda d: __import__("rules").check_built_in()),
     ]
     lines, ok = [], True
     with tempfile.TemporaryDirectory() as d:

@@ -60,6 +60,13 @@ def _read(path):
     return rows
 
 
+def check_built_in():
+    """For the build check: both tables that ship with the program are there and correct."""
+    for path in (BUILTIN_FILE, V420_FILE):
+        if len(_read(path)) < 100:
+            raise RulesError(f"{os.path.basename(path)} is not complete.")
+
+
 def _user_rows():
     return _read(USER_FILE) if os.path.exists(USER_FILE) else []
 

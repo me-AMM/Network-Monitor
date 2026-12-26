@@ -2,8 +2,9 @@
 An upgrade may replace the first one. It must never touch the second one."""
 import testenv                                                      # first: keeps the tests away from real data
 import csv, os, shutil, unittest
+from unittest import mock
 
-import monitor, parser, rules, scan_incidents, scanflow
+import app, monitor, parser, rules, scan_incidents, scanflow
 
 testenv.use_temp_files()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,6 +128,15 @@ class Rules(unittest.TestCase):
         self.upload(port="7777")
         self.assertTrue(rules.restore(rules.list_backups()[-1]["path"])["ok"])
         self.assertNotIn(7777, rules.load_rules())
+
+    def test_the_build_check_notices_a_missing_table(self):
+        """build.bat runs this on the new exe. Without it, an exe without its rules would look fine."""
+        out = os.path.join(testenv.TMP, "check.txt")
+        self.assertEqual(app.check_build(out), 0, open(out, encoding="utf-8").read())
+        with mock.patch.object(rules, "V420_FILE", os.path.join(testenv.TMP, "nowhere.csv")):
+            self.assertEqual(app.check_build(out), 1)
+        os.remove(self.builtin)
+        self.assertEqual(app.check_build(out), 1)
 
     # ---- no table, no verdict
     def _broken(self, breakit):
