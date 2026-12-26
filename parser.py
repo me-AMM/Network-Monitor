@@ -80,7 +80,8 @@ def parse_xml(path):
         svc = p.find("service")
         get = (lambda k: (svc.get(k) or "") if svc is not None else "")
         scan["ports"].append({"port": int(p.get("portid", 0)), "protocol": p.get("protocol") or "tcp",
-                              "service": get("name"), "product": get("product"), "version": get("version")})
+                              "service": get("name"), "product": get("product"), "version": get("version"),
+                              "method": get("method"), "tunnel": get("tunnel")})         # used by matching.py
     best, best_acc = "", -1
     for m in host.findall("os/osmatch"):
         try:

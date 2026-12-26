@@ -606,7 +606,10 @@ class ResultsWindow(ctk.CTkToplevel):
         for f in shown:
             parts.append((f"{f['risk']}", (f["risk"],)))
             parts.append((f"   Port {f['port']}: {f['title']}\n", ("bold",)))
-            parts.append((f"{f['meaning']} {f['action']}\n\n", ("muted",)))
+            parts.append((f"Why it matters: {f['meaning']}\nHow to fix it: {f['action']}\n", ("muted",)))
+            if f.get("sure"):                        # results saved by older versions do not have it
+                parts.append((f"How sure: {f['sure']}\n", ("muted",)))
+            parts.append(("\n", ""))
         hidden = len(findings) - len(shown)
         if hidden > 0:
             parts.append((f"{plural(hidden, 'more finding')} not shown. Choose Show all findings.\n", "small"))

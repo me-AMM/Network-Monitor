@@ -606,13 +606,13 @@ def incidents_csv():
                     headers={"Content-Disposition": f"attachment; filename=incident_history_{datetime.now():%Y%m%d_%H%M%S}.csv"})
 
 
-SCAN_MACRO = """{% macro result(s, top) %}<span style="float:right" class="{{ s.risk }}">{{ s.risk }}</span>
-<p>{{ s.summary }}</p>{% if s.scan.note %}<p class="mu">{{ s.scan.note }}</p>{% endif %}
-{% for f in s.findings[:top] %}<p><span class="{{ f.risk }}">{{ f.risk }}</span> &nbsp;<b>Port {{ f.port }}: {{ f.title }}</b><br>
-<span class="mu">{{ f.meaning }} {{ f.action }}</span></p>{% endfor %}
+SCAN_MACRO = """{% macro finding(f) %}<p><span class="{{ f.risk }}">{{ f.risk }}</span> &nbsp;<b>Port {{ f.port }}: {{ f.title }}</b><br>
+<span class="mu"><b>Why it matters:</b> {{ f.meaning }}<br><b>How to fix it:</b> {{ f.action }}{% if f.sure %}<br><b>How sure:</b> {{ f.sure }}{% endif %}</span></p>{% endmacro %}
+{% macro result(s, top) %}<span style="float:right" class="{{ s.risk }}">{{ s.risk }}</span>
+<p>{{ s.summary }}</p>{% if s.problem %}<p><b>{{ s.problem }}</b></p>{% endif %}{% if s.scan.note %}<p class="mu">{{ s.scan.note }}</p>{% endif %}
+{% for f in s.findings[:top] %}{{ finding(f) }}{% endfor %}
 {% if s.findings|length > top %}<details><summary>Show all {{ s.findings|length }} findings</summary>
-{% for f in s.findings[top:] %}<p><span class="{{ f.risk }}">{{ f.risk }}</span> &nbsp;<b>Port {{ f.port }}: {{ f.title }}</b><br>
-<span class="mu">{{ f.meaning }} {{ f.action }}</span></p>{% endfor %}</details>{% endif %}
+{% for f in s.findings[top:] %}{{ finding(f) }}{% endfor %}</details>{% endif %}
 <p class="mu" style="font-size:12px">{{ s.scan_type }} scan finished {{ s.scan.scanned_at }} ({{ age(s.scan.scanned_at) }})</p>{% endmacro %}"""
 
 

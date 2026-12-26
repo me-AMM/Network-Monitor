@@ -11,7 +11,7 @@ Version 4.2.0 and older kept one mixed table in data\\rules.csv. _upgrade_old_ta
 import csv, glob, io, os, shutil
 from datetime import datetime
 
-import events, monitor
+import events, matching, monitor
 
 BUILTIN_FILE = os.path.join(monitor.BUNDLE_DIR, "rules.csv")
 V420_FILE = os.path.join(monitor.BUNDLE_DIR, "rules_v420.csv")     # the table as 4.2.0 shipped it, to recognise your changes
@@ -20,8 +20,10 @@ OLD_FILE = os.path.join(monitor.DATA_DIR, "rules.csv")
 BACKUP_DIR = os.path.join(monitor.DATA_DIR, "backups", "rules")
 KEEP_BACKUPS = 20
 COLUMNS = ["port", "service", "title", "meaning", "risk", "opens_incident", "action"]
+OPTIONAL = ["protocol", "matches"]                      # see matching.py. Left empty: taken from the built-in rule
+PROTOCOLS = ["tcp", "udp", "tcp+udp"]
 RISKS = ["High", "Medium", "Low", "Unverified"]
-ORDER = {"High": 0, "Medium": 1, "Unverified": 2, "Low": 3}
+ORDER = matching.ORDER
 LIMITS = {"service": 40, "title": 80, "meaning": 400, "action": 300}
 MAX_FILE = 1024 * 1024
 MAX_ROWS = 5000
@@ -71,7 +73,9 @@ def load_rules():
         table = {int(r["port"]): r for r in _read(BUILTIN_FILE)}
         if not table:
             raise RulesError("The built-in rules are empty.")
-        table.update({int(r["port"]): r for r in _user_rows()})
+        for r in _user_rows():
+            builtin = table.get(int(r["port"]), {})
+            table[int(r["port"])] = dict(r, **{c: r[c] or builtin.get(c, "") for c in OPTIONAL})
         _cache.update(stamp=stamp, rules=table)
     return _cache["rules"]
 
@@ -89,7 +93,10 @@ def count():
 def _own_rows(rows, table_file):
     """The rows that differ from the built-in table in `table_file`, as {port: row}."""
     builtin = {r["port"]: r for r in _read(table_file)}
-    return {r["port"]: r for r in rows if r != builtin.get(r["port"])}
+
+    def same(row, other):
+        return other and all(row[c] == other[c] for c in COLUMNS) and all(row[c] in ("", other[c]) for c in OPTIONAL)
+    return {r["port"]: r for r in rows if not same(r, builtin.get(r["port"]))}
 
 
 def _changes_of_old_table(rows):
@@ -122,21 +129,52 @@ def _upgrade_old_table():
     events.audit("RULES_UPGRADED", "system", "local", kept=len(own), problems=len(problems))
 
 
+def _how_sure(port, rule, sure):
+    """One sentence for the reader: how sure we are and what that is based on."""
+    seen = " ".join(x for x in (port.get("product"), port.get("version")) if x)
+    name = port.get("service") or ""
+    answer = f"{name} ({seen})" if seen else name
+    if sure == "Confirmed":
+        text = f"Confirmed: the service answered as {answer}."
+    elif sure == "Likely":
+        text = f"Likely: the answer looks like {answer}, but nmap was not certain."
+    elif rule and matching.port_is_the_warning(rule):
+        text = "Not confirmed: this port number is a warning sign by itself."
+        text += f" The service answered as {answer}." if matching.confidence(port) != sure else ""
+    elif matching.confidence(port) != sure:                    # recognised, but that does not prove this rule
+        text = f"Not confirmed: {answer} answers on this port. That does not prove what it is used for."
+    else:
+        text = "Not confirmed: the port is open, but the service did not say what it is."
+        if rule is None and name not in matching.SAYS_NOTHING:
+            text += f" The name {name} is only a guess from the port number."
+    if port.get("earlier"):
+        text += f" It was recognised in the scan of {port['seen_at']}, not in the newest one."
+    return text
+
+
+def _finding(port, table):
+    """One open port: what it is (title), why it matters (meaning), how to fix it (action), how sure we are (sure)."""
+    n = port["port"]
+    rule, sure = matching.find_rule(port, table)
+    out = {"port": n, "protocol": port.get("protocol") or "tcp", "confidence": sure, "sure": _how_sure(port, rule, sure)}
+    if rule:
+        title = rule["title"] if int(rule["port"]) == n else f"{rule['title']} on port {n}"
+        if sure == "Not confirmed" and not matching.port_is_the_warning(rule):
+            title = f"Normally {title}, not confirmed"
+        return dict(out, title=title, meaning=rule["meaning"], risk=rule["risk"], action=rule["action"],
+                    opens_incident=rule["opens_incident"] == "yes", known=True)
+    name = port.get("service") if sure != "Not confirmed" else ""
+    meaning = "This service is not in the built-in list, so its risk is not known. Treat it with caution until someone checks it."
+    if name and n in table:
+        meaning = f"This port is normally used for {table[n]['title']}, but something else answered. " + meaning
+    return dict(out, title=f"{name or 'Unknown service'} on port {n}", meaning=meaning, risk="Unverified",
+                action="Find out what runs on this port and whether it is needed.", opens_incident=False, known=False)
+
+
 def evaluate(scan):
-    rules = load_rules()
-    findings = []
-    for p in scan.get("ports", []):
-        r = rules.get(p["port"])
-        if r:
-            findings.append({"port": p["port"], "title": r["title"], "meaning": r["meaning"], "risk": r["risk"],
-                             "action": r["action"], "opens_incident": (r.get("opens_incident") or "").strip().lower() == "yes",
-                             "known": True})
-        else:
-            name = p.get("service") or "Unknown service"
-            findings.append({"port": p["port"], "title": f"{name} on port {p['port']}",
-                             "meaning": "This service is not in the built-in list, so its risk is not known. Treat it with caution until someone checks it.",
-                             "risk": "Unverified", "action": "Find out what runs on this port and whether it is needed.",
-                             "opens_incident": False, "known": False})
+    """The findings for every open port, the highest risk first. May raise RulesError."""
+    table = load_rules()
+    findings = [_finding(p, table) for p in scan.get("ports", [])]
     findings.sort(key=lambda f: (ORDER.get(f["risk"], 2), f["port"]))
     return findings
 
@@ -181,7 +219,7 @@ def _parse(text):
         return [], [f"Row 1: the file is not a valid CSV file ({e})."]
     header = [h.strip().lower() for h in header]
     missing = [c for c in COLUMNS if c not in header]
-    extra = [h for h in header if h and h not in COLUMNS]
+    extra = [h for h in header if h and h not in COLUMNS + OPTIONAL]
     if missing:
         problems.append(f"Row 1 (header): missing column{'s' if len(missing) > 1 else ''} {', '.join(missing)}. "
                         f"The first row must be: {','.join(COLUMNS)}")
@@ -204,6 +242,7 @@ def _parse(text):
                 continue
             cells = cells + [""] * (len(header) - len(cells))
             row = {c: cells[pos[c]].strip() for c in COLUMNS}
+            row.update({c: cells[header.index(c)].strip().lower() if c in header else "" for c in OPTIONAL})
             found_before = len(problems)
             label = f"Row {line_no}" + (f" (port {row['port']})" if row["port"] else "")
             bad = lambda col, why: problems.append(f"{label}, column {col}: {why}")
@@ -221,6 +260,10 @@ def _parse(text):
                     bad(col, f"is longer than {limit} characters.")
                 elif row[col][0] in "=+-@":
                     bad(col, "must not start with = + - or @ (spreadsheets treat that as a formula).")
+            if row["protocol"] and row["protocol"] not in PROTOCOLS:
+                bad("protocol", f"'{row['protocol']}' must be empty or one of {', '.join(PROTOCOLS)}.")
+            if len(row["matches"]) > 200 or row["matches"][:1] in ("=", "+", "-", "@"):
+                bad("matches", "must be at most 200 characters and must not start with = + - or @.")
             risk = next((r for r in RISKS if r.lower() == row["risk"].lower()), None)
             if risk is None:
                 bad("risk", f"'{row['risk']}' must be one of {', '.join(RISKS)}.")
@@ -242,7 +285,7 @@ def _parse(text):
 def _write(rows, path):
     tmp = path + ".tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w = csv.DictWriter(f, fieldnames=COLUMNS + OPTIONAL)
         w.writeheader()
         w.writerows(sorted(rows, key=lambda r: int(r["port"])))
     os.replace(tmp, path)

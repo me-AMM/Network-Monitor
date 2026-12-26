@@ -90,7 +90,7 @@ def _wanted(scan, findings, base, limit=None):
     want, risky = {}, set()
     for f in findings:
         if f["opens_incident"] and f["known"] and inside(f["port"]):
-            want[f"Risky service open (port {f['port']})"] = (f["risk"], f"{f['title']}: {f['meaning']}")
+            want[f"Risky service open (port {f['port']})"] = (f["risk"], f"{f['title']}: {f['meaning']} How to fix it: {f['action']} How sure: {f['sure']}")
             risky.add(f["port"])
     if not base:
         return want

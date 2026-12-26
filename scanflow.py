@@ -4,11 +4,13 @@ Each device keeps its latest Quick result and its latest Deep result:
 shared.STATE["scans"][name] = {"Quick": result or None, "Deep": result or None}
 """
 import json, os
+from datetime import datetime, timedelta
 
-import device_ids, monitor, scanner, rules, explain, scan_incidents, shared
+import device_ids, matching, monitor, scanner, rules, explain, parser, scan_incidents, shared
 
 SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
+REMEMBER = timedelta(hours=24)         # how long a recognised service is remembered when a later scan cannot recognise it
 
 
 def _latest_path(name, kind):
@@ -21,11 +23,31 @@ def _save(result):
         json.dump(result, f)
 
 
+def _remember_services(name, scan):
+    """nmap does not recognise the same service in every scan. Without this, a web page on port 23 would open a
+    "Telnet, not confirmed" incident in one scan and close it in the next. Needs the port open in the scan before."""
+    with shared.LOCK:
+        entry = dict(shared.STATE["scans"].get(name) or {})
+    before = {}
+    for r in sorted((r for r in entry.values() if r), key=lambda r: r["scan"]["scanned_at"]):
+        for n in parser.port_set(r["scan"].get("scanned_ports", "")) or ():
+            before.pop(n, None)                            # the newest scan that looked at a port decides
+        before.update({p["port"]: p for p in r["scan"]["ports"] if p.get("seen_at")})
+    now = datetime.strptime(scan["scanned_at"], monitor.TIME_FORMAT)
+    for p in scan["ports"]:
+        old = before.get(p["port"])
+        if matching.confidence(p) != "Not confirmed":
+            p["seen_at"] = scan["scanned_at"]
+        elif old and now - datetime.strptime(old["seen_at"], monitor.TIME_FORMAT) <= REMEMBER:
+            p.update({k: old.get(k, "") for k in ("service", "product", "version", "method", "tunnel", "seen_at")}, earlier=True)
+
+
 def build_result(name, ip, scan):
     kind = scan.get("scan_type") or DEEP
     scan["scan_type"] = kind
     findings, problem = [], ""
     if scan["status"] == "ok":
+        _remember_services(name, scan)
         try:
             findings = rules.evaluate(scan)
         except rules.RulesError as e:
