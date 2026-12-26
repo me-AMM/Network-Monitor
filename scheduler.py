@@ -1,4 +1,4 @@
-"""Quick scans on a staggered timetable, Deep scans on demand.
+"""Quick scans on a staggered timetable, UDP scans once a day, Deep scans on demand.
 
 Every device gets its own slot inside the 30 minutes, so 30 devices means about one Quick scan a minute
 instead of all at once. A new device is scanned straight away and then joins its slot.
@@ -9,8 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import scanflow, scanner, shared
 
-QUICK, DEEP = scanner.QUICK, scanner.DEEP
+QUICK, DEEP, UDP = scanner.QUICK, scanner.DEEP, scanner.UDP
 QUICK_EVERY = 30 * 60          # seconds between two Quick scans of the same device
+UDP_EVERY = 24 * 3600          # seconds between two UDP scans of the same device (they are slow)
+UDP_RETRY = 3600               # when a device was switched off or the scan failed
+UDP_PARALLEL = 2               # so that UDP scans never hold up the Quick scans
 MIN_GAP = QUICK_EVERY // 2     # after an extra scan, skip a slot that comes sooner than this
 
 
@@ -33,9 +36,9 @@ class ScanScheduler(threading.Thread):
         super().__init__(daemon=True)
         self.on_result, self.on_start, self.allowed, self.clock = on_result, on_start or (lambda n, k: None), allowed, clock
         self.devices = []                  # [(name, ip)]
-        self.offset, self.due, self.last = {}, {}, {}
+        self.offset, self.due, self.last, self.udp_due = {}, {}, {}, {}
         self.busy = {}                     # name -> scan type running now
-        self.after_this = {}               # name -> Deep scan waiting for the running Quick scan
+        self.after_this = {}               # name -> Deep scan waiting for the running scan
         self.lock = threading.RLock()
         self.paused = False
         self.stop_flag = threading.Event()
@@ -52,12 +55,15 @@ class ScanScheduler(threading.Thread):
             for gone in set(self.due) - set(names):
                 self.due.pop(gone, None)
                 self.last.pop(gone, None)
+                self.udp_due.pop(gone, None)
             t = self.clock()
             for name in names:
                 self.due[name] = next_slot(self.offset[name], max(t, self.last.get(name, 0) + MIN_GAP))
+                self.udp_due.setdefault(name, t + self.offset[name])
             for name in scan_now:
                 if name in self.offset:
                     self.due[name] = t                 # straight away, then its own slot
+                    self.udp_due[name] = t + self.offset[name]
         self.wake.set()
 
     def note_last_scans(self):
@@ -71,6 +77,9 @@ class ScanScheduler(threading.Thread):
                         t = time.mktime(time.strptime(res["scan"]["scanned_at"], "%Y-%m-%d %H:%M:%S"))
                     except (ValueError, KeyError, TypeError):
                         continue
+                    if res.get("scan_type") == UDP:
+                        self.udp_due[name] = t + (UDP_EVERY if res["scan"].get("status") == "ok" else UDP_RETRY)
+                        continue
                     self.last[name] = max(self.last.get(name, 0), t)
         self.set_devices(self.devices)
 
@@ -83,7 +92,7 @@ class ScanScheduler(threading.Thread):
                 if name not in ips or self.busy.get(name) == DEEP or name in self.after_this:
                     continue
                 if name in self.busy:
-                    self.after_this[name] = True       # starts when the running Quick scan ends
+                    self.after_this[name] = True       # starts when the running scan ends
                 else:
                     self._start(name, ips[name], DEEP)
                 count += 1
@@ -122,9 +131,14 @@ class ScanScheduler(threading.Thread):
             with self.lock:
                 self.busy.pop(name, None)
                 still_here = (name, ip) in self.devices
-                t = self.clock()                       # a Deep scan also covers the Quick ports, so the
-                self.last[name] = t                    # next Quick scan waits for the device's next slot
-                if name in self.offset:
+                t = self.clock()
+                if kind == UDP:
+                    good = ((result or {}).get("scan") or {}).get("status") == "ok"
+                    if name in self.udp_due and still_here:
+                        self.udp_due[name] = t + (UDP_EVERY if good else UDP_RETRY)
+                else:                                  # a Deep scan also covers the Quick ports, so the
+                    self.last[name] = t                # next Quick scan waits for the device's next slot
+                if name in self.offset and kind != UDP:
                     self.due[name] = next_slot(self.offset[name], t + MIN_GAP)
                     if not still_here:
                         self.due[name] = t             # it has a new IP address: scan that one straight away
@@ -140,6 +154,17 @@ class ScanScheduler(threading.Thread):
         if still_here:
             self.on_result(name, result)
 
+    def start_due(self, t):
+        never = float("inf")
+        with self.lock:
+            for name, ip in list(self.devices):
+                if name in self.busy:
+                    continue
+                if self.due.get(name, never) <= t:
+                    self._start(name, ip, QUICK)
+                elif self.udp_due.get(name, never) <= t and list(self.busy.values()).count(UDP) < UDP_PARALLEL:
+                    self._start(name, ip, UDP)
+
     def run(self):
         while not self.stop_flag.is_set():
             self.wake.wait(timeout=2)
@@ -148,8 +173,4 @@ class ScanScheduler(threading.Thread):
                 break
             if self.paused or not self.allowed():
                 continue
-            t = self.clock()
-            with self.lock:
-                for name, ip in list(self.devices):
-                    if name not in self.busy and self.due.get(name, float("inf")) <= t:
-                        self._start(name, ip, QUICK)
+            self.start_due(self.clock())

@@ -207,7 +207,7 @@ def snapshot():
         else:
             scan = ""
         rows.append({"name": name, "ip": ip, "status": s.get("status", "not_checked"), "time": s.get("time", "never"),
-                     "type": sc["device_type"] if sc else "", "risk": sc["risk"] if sc else "", "scan": scan,
+                     "type": sc["device_type"] if sc else "", "risk": scanflow.device_risk(scans.get(name)), "scan": scan,
                      "incident": open_inc.get(name)})
     return rows, reports, scans
 
@@ -606,7 +606,7 @@ def incidents_csv():
                     headers={"Content-Disposition": f"attachment; filename=incident_history_{datetime.now():%Y%m%d_%H%M%S}.csv"})
 
 
-SCAN_MACRO = """{% macro finding(f) %}<p><span class="{{ f.risk }}">{{ f.risk }}</span> &nbsp;<b>Port {{ f.port }}: {{ f.title }}</b><br>
+SCAN_MACRO = """{% macro finding(f) %}<p><span class="{{ f.risk }}">{{ f.risk }}</span> &nbsp;<b>{{ f.where or 'Port ' ~ f.port }}: {{ f.title }}</b><br>
 <span class="mu"><b>Why it matters:</b> {{ f.meaning }}<br><b>How to fix it:</b> {{ f.action }}{% if f.sure %}<br><b>How sure:</b> {{ f.sure }}{% endif %}</span></p>{% endmacro %}
 {% macro result(s, top) %}<span style="float:right" class="{{ s.risk }}">{{ s.risk }}</span>
 <p>{{ s.summary }}</p>{% if s.problem %}<p><b>{{ s.problem }}</b></p>{% endif %}{% if s.scan.note %}<p class="mu">{{ s.scan.note }}</p>{% endif %}
@@ -626,14 +626,15 @@ def scans():
         s = scanflow.shown(entry)
         shown[r["name"]] = s
         other[r["name"]] = entry.get("Deep" if s and s["scan_type"] == "Quick" else "Quick") if s else None
-    return page(SCAN_MACRO + """<h2>Scan details</h2><p class="mu">Quick scans run every 30 minutes. Deep scans are started
+    return page(SCAN_MACRO + """<h2>Scan details</h2><p class="mu">Quick scans run every 30 minutes, UDP scans once a day. Deep scans are started
 from the desktop app. Risks come from {{ covered }} known risky services and ports covered.</p>
 {% for r in rows %}{% set s = shown[r.name] %}<div class="card wide"><b>{{ r.name }}</b> <span class="mu">{{ r.ip }}</span>
 {% if r.scan.startswith('Scanning') %} <span class="mu">({{ r.scan }})</span>{% endif %}
 {% if not s %}<p class="mu">Not scanned yet.</p>{% else %}{{ result(s, 8) }}
 {% if other[r.name] %}<details><summary>Show the older {{ other[r.name].scan_type|lower }} scan ({{ age(other[r.name].scan.scanned_at) }})</summary>
-{{ result(other[r.name], 8) }}</details>{% endif %}{% endif %}</div>{% endfor %}""",
-                tab="scans", rows=rows, shown=shown, other=other, age=shared.age_text, covered=rules.count())
+{{ result(other[r.name], 8) }}</details>{% endif %}{% endif %}
+{% if udp[r.name] %}<hr><b>UDP</b>{{ result(udp[r.name], 8) }}{% endif %}</div>{% endfor %}""",
+                tab="scans", rows=rows, shown=shown, other=other, udp={n: (e or {}).get("UDP") for n, e in sc.items()}, age=shared.age_text, covered=rules.count())
 
 
 @app.route("/admin/users", methods=["GET", "POST"])

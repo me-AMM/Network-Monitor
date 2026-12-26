@@ -1,7 +1,7 @@
 """One scan of a device: nmap -> parse -> rules -> summary -> incidents -> saved result.
 
-Each device keeps its latest Quick result and its latest Deep result:
-shared.STATE["scans"][name] = {"Quick": result or None, "Deep": result or None}
+Each device keeps the latest result of each scan type:
+shared.STATE["scans"][name] = {"Quick": result or None, "Deep": result or None, "UDP": result or None}
 """
 import json, os
 from datetime import datetime, timedelta
@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import device_ids, matching, monitor, scanner, rules, explain, parser, scan_incidents, shared
 
 SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
-QUICK, DEEP = scanner.QUICK, scanner.DEEP
+QUICK, DEEP, UDP = KINDS = (scanner.QUICK, scanner.DEEP, scanner.UDP)
 REMEMBER = timedelta(hours=24)         # how long a recognised service is remembered when a later scan cannot recognise it
 
 
@@ -28,8 +28,8 @@ def _remember_services(name, scan):
     "Telnet, not confirmed" incident in one scan and close it in the next. Needs the port open in the scan before."""
     with shared.LOCK:
         entry = dict(shared.STATE["scans"].get(name) or {})
-    before = {}
-    for r in sorted((r for r in entry.values() if r), key=lambda r: r["scan"]["scanned_at"]):
+    before, udp = {}, scan["scan_type"] == UDP
+    for r in sorted((r for kind, r in entry.items() if r and (kind == UDP) == udp), key=lambda r: r["scan"]["scanned_at"]):
         for n in parser.port_set(r["scan"].get("scanned_ports", "")) or ():
             before.pop(n, None)                            # the newest scan that looked at a port decides
         before.update({p["port"]: p for p in r["scan"]["ports"] if p.get("seen_at")})
@@ -39,7 +39,7 @@ def _remember_services(name, scan):
         if matching.confidence(p) != "Not confirmed":
             p["seen_at"] = scan["scanned_at"]
         elif old and now - datetime.strptime(old["seen_at"], monitor.TIME_FORMAT) <= REMEMBER:
-            p.update({k: old.get(k, "") for k in ("service", "product", "version", "method", "tunnel", "seen_at")}, earlier=True)
+            p.update({k: old.get(k, "") for k in ("service", "product", "version", "method", "tunnel", "extra", "seen_at")}, earlier=True)
 
 
 def build_result(name, ip, scan):
@@ -67,7 +67,7 @@ def build_result(name, ip, scan):
 
 def store(result):
     with shared.LOCK:
-        shared.STATE["scans"].setdefault(result["name"], {QUICK: None, DEEP: None})[result["scan_type"]] = result
+        shared.STATE["scans"].setdefault(result["name"], dict.fromkeys(KINDS))[result["scan_type"]] = result
 
 
 def run_scan(name, ip, kind=QUICK):
@@ -84,8 +84,15 @@ def run_scan(name, ip, kind=QUICK):
     return result
 
 
+def device_risk(entry):
+    """The risk shown next to a device: the highest of its TCP result and its UDP result, '' when never scanned."""
+    main, udp = shown(entry), (entry or {}).get(UDP)
+    risks = [r["risk"] for r in (main, udp) if r and (r is main or r["risk"] in rules.ORDER)]
+    return min(risks, key=lambda r: rules.ORDER.get(r, 2.5 if r == "Scan failed" else 9), default="")
+
+
 def shown(entry):
-    """The result to show for a device: a Deep result replaces an older Quick one, a newer Quick replaces it."""
+    """The TCP result to show for a device: a Deep result replaces an older Quick one, a newer Quick replaces it."""
     if not entry:
         return None
     q, d = entry.get(QUICK), entry.get(DEEP)
@@ -137,14 +144,14 @@ def load_latest_all():
     except OSError:
         entries = {}
     for name, entry in entries.items():
-        for kind in (QUICK, DEEP):
+        for kind in KINDS:
             try:
                 with open(_latest_path(name, kind), encoding="utf-8") as f:
                     r = json.load(f)
                 r["scan_type"] = r["scan"]["scan_type"] = kind        # version 1 results have no scan type
                 r["scan"]["scanned_at"]                               # a result without a time cannot be used
                 r["ip"] = entry["ip"] or r["ip"]                      # after a confirmed move: the new address
-                out.setdefault(name, {QUICK: None, DEEP: None})[kind] = r
+                out.setdefault(name, dict.fromkeys(KINDS))[kind] = r
             except (OSError, ValueError, KeyError, TypeError):
                 continue
     return out

@@ -10,6 +10,8 @@ Who may close what:
   Quick scan looks at).
 - A port the baseline scan did not look at (an upgrade or a new rule added it) is never "new". The first scan that
   does look at it adds it to the baseline (_learn_added_ports). A risky service there still opens its incident.
+- A UDP scan and the TCP scans never touch each other's incidents: their types say "UDP port 161" and "port 161".
+  A UDP port without an answer is unknown, so it is not in the list of ports that the scan looked at.
 - "Accept as normal" closes the change incidents (new port, software, MAC) of that scan type.
   Accepting a Deep scan also closes the Quick ones and starts a fresh Quick baseline.
 """
@@ -19,9 +21,9 @@ import device_ids, monitor, parser
 
 PREFIXES = monitor.SCAN_PREFIXES
 CHANGE_PREFIXES = ("New open port", "Software changed", "Device changed")
-QUICK, DEEP = "Quick", "Deep"
+QUICK, DEEP, UDP = "Quick", "Deep", "UDP"
 SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
-_PORT_KEY = re.compile(r"\(port (\d+)\)$")
+_PORT_KEY = re.compile(r"\((?:UDP )?port (\d+)\)$")
 
 
 def _baseline_path(name, kind=DEEP):
@@ -87,10 +89,11 @@ def _wanted(scan, findings, base, limit=None):
     """The incidents this scan says should be open, compared with `base` (a baseline of the same type).
     limit = only look at these ports (None = all)."""
     inside = (lambda n: True) if limit is None else (lambda n: n in limit)
+    label = "UDP port" if scan.get("scan_type") == UDP else "port"
     want, risky = {}, set()
     for f in findings:
         if f["opens_incident"] and f["known"] and inside(f["port"]):
-            want[f"Risky service open (port {f['port']})"] = (f["risk"], f"{f['title']}: {f['meaning']} How to fix it: {f['action']} How sure: {f['sure']}")
+            want[f"Risky service open ({label} {f['port']})"] = (f["risk"], f"{f['title']}: {f['meaning']} How to fix it: {f['action']} How sure: {f['sure']}")
             risky.add(f["port"])
     if not base:
         return want
@@ -104,12 +107,14 @@ def _wanted(scan, findings, base, limit=None):
             continue
         if n not in old:
             if n not in risky:
-                want[f"New open port (port {n})"] = ("Medium", f"Port {n} ({p['service'] or 'unknown service'}) was not open in the first {scan.get('scan_type', '').lower() or 'saved'} scan of this device.")
+                want[f"New open port ({label} {n})"] = ("Medium", f"{label[0].upper()}{label[1:]} {n} ({p['service'] or 'unknown service'}) was not open in the first {scan.get('scan_type', '').lower() or 'saved'} scan of this device.")
         else:
             a = f"{old[n]['product']} {old[n]['version']}".strip()
             b = f"{p['product']} {p['version']}".strip()
             if a and b and a != b:
-                want[f"Software changed (port {n})"] = ("Medium", f"Software on port {n} changed from {a} to {b}.")
+                want[f"Software changed ({label} {n})"] = ("Medium", f"Software on {label} {n} changed from {a} to {b}.")
+    if scan.get("scan_type") == UDP:
+        return want                                      # the TCP scans watch the MAC address and the operating system
     if _family(base.get("os_guess", "")) and _family(scan.get("os_guess", "")) and _family(base["os_guess"]) != _family(scan["os_guess"]):
         want["Software changed (OS)"] = ("Medium", f"Operating system changed from {base['os_guess']} to {scan['os_guess']}.")
     if base.get("mac") and scan.get("mac") and base["mac"].lower() != scan["mac"].lower():
@@ -127,8 +132,14 @@ def _quick_may_close(key, covered):
     return covered is None or int(m.group(1)) in covered
 
 
-def _open_scan_incidents(name):
-    return {r["incident_type"]: r for r in monitor.open_incidents(name) if r["incident_type"].startswith(PREFIXES)}
+def _open_scan_incidents(name, kind):
+    """The open incidents this type of scan may look at: UDP only its own, Quick and Deep everything else."""
+    return {r["incident_type"]: r for r in monitor.open_incidents(name)
+            if r["incident_type"].startswith(PREFIXES) and (r["found_by"] == UDP) == (kind == UDP)}
+
+
+def _kind(scan):
+    return scan["scan_type"] if scan.get("scan_type") in (QUICK, UDP) else DEEP
 
 
 def process_scan(name, scan, findings, opened=None):
@@ -136,14 +147,14 @@ def process_scan(name, scan, findings, opened=None):
     opened (a list) receives the types of the incidents this scan opened."""
     if scan.get("status") != "ok":
         return []                                   # a failed scan is a message, not an incident
-    kind = QUICK if scan.get("scan_type") == QUICK else DEEP
+    kind = _kind(scan)
     base = load_baseline(name, kind)
     if base is None:
         save_baseline(name, scan, kind)
     want = _wanted(scan, findings, base)
     changed = []
     with monitor.FILE_LOCK:
-        open_now = _open_scan_incidents(name)
+        open_now = _open_scan_incidents(name, kind)
         for key, (severity, details) in want.items():
             if key not in open_now:
                 iid = monitor.create_incident(name, scan["ip"], monitor.now(), details, key, severity, found_by=kind)
@@ -152,10 +163,10 @@ def process_scan(name, scan, findings, opened=None):
                     if opened is not None:
                         opened.append(key)
 
-        if kind == QUICK:
-            covered = _covered(scan)
+        if kind in (QUICK, UDP):
+            covered = _covered(scan) or set()            # an empty list means: this scan could judge no port
             close = [k for k, row in open_now.items()
-                     if row["found_by"] == QUICK and k not in want and _quick_may_close(k, covered)]
+                     if row["found_by"] == kind and k not in want and _quick_may_close(k, covered)]
         else:
             qbase = load_baseline(name, QUICK)
             quick_ports = _covered(qbase) if qbase else None
@@ -184,11 +195,11 @@ def process_scan(name, scan, findings, opened=None):
 
 def accept_baseline(name, scan):
     """The user says this scan is normal. Saves it as the baseline and closes the change incidents it explains."""
-    kind = QUICK if scan.get("scan_type") == QUICK else DEEP
+    kind = _kind(scan)
     save_baseline(name, scan, kind)
     if kind == DEEP:
         drop_baseline(name, QUICK)             # the next Quick scan becomes the new Quick baseline
     with monitor.FILE_LOCK:
-        for key, row in _open_scan_incidents(name).items():
-            if key.startswith(CHANGE_PREFIXES) and (kind == DEEP or row["found_by"] == QUICK):
+        for key, row in _open_scan_incidents(name, kind).items():
+            if key.startswith(CHANGE_PREFIXES) and (kind in (DEEP, UDP) or row["found_by"] == QUICK):
                 monitor.resolve_incident(name, monitor.now(), row["details"] + " Accepted as normal.", key)

@@ -136,6 +136,8 @@ def _how_sure(port, rule, sure):
     answer = f"{name} ({seen})" if seen else name
     if sure == "Confirmed":
         text = f"Confirmed: the service answered as {answer}."
+        if port.get("extra") in ("public", "private"):
+            text += f" It accepts the well-known default password '{port['extra']}'."
     elif sure == "Likely":
         text = f"Likely: the answer looks like {answer}, but nmap was not certain."
     elif rule and matching.port_is_the_warning(rule):
@@ -155,10 +157,12 @@ def _how_sure(port, rule, sure):
 def _finding(port, table):
     """One open port: what it is (title), why it matters (meaning), how to fix it (action), how sure we are (sure)."""
     n = port["port"]
+    label = "UDP port" if port.get("protocol") == "udp" else "port"
     rule, sure = matching.find_rule(port, table)
-    out = {"port": n, "protocol": port.get("protocol") or "tcp", "confidence": sure, "sure": _how_sure(port, rule, sure)}
+    out = {"port": n, "protocol": port.get("protocol") or "tcp", "where": f"{label[0].upper()}{label[1:]} {n}",
+           "confidence": sure, "sure": _how_sure(port, rule, sure)}
     if rule:
-        title = rule["title"] if int(rule["port"]) == n else f"{rule['title']} on port {n}"
+        title = rule["title"] if int(rule["port"]) == n else f"{rule['title']} on {label} {n}"
         if sure == "Not confirmed" and not matching.port_is_the_warning(rule):
             title = f"Normally {title}, not confirmed"
         return dict(out, title=title, meaning=rule["meaning"], risk=rule["risk"], action=rule["action"],
@@ -167,7 +171,7 @@ def _finding(port, table):
     meaning = "This service is not in the built-in list, so its risk is not known. Treat it with caution until someone checks it."
     if name and n in table:
         meaning = f"This port is normally used for {table[n]['title']}, but something else answered. " + meaning
-    return dict(out, title=f"{name or 'Unknown service'} on port {n}", meaning=meaning, risk="Unverified",
+    return dict(out, title=f"{name or 'Unknown service'} on {label} {n}", meaning=meaning, risk="Unverified",
                 action="Find out what runs on this port and whether it is needed.", opens_incident=False, known=False)
 
 

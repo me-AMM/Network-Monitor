@@ -47,7 +47,7 @@ FIELDS = [
     "detected_at",
     "resolved_at",      # empty while the incident is still open
     "details",
-    "found_by",         # Ping, Quick or Deep (a Quick scan never closes what a Deep scan found)
+    "found_by",         # Ping, Quick, Deep or UDP (a Quick scan never closes what a Deep scan found)
 ]
 CSV_LOG_HEADER = "device_name,ip_address,result,timestamp,event"
 SCAN_PREFIXES = ("Risky service open", "New open port", "Software changed", "Device changed")

@@ -15,7 +15,8 @@ from service import CONSENT_TEXT, mail_web, open_path
 
 MAX_DEVICES = shared.MAX_DEVICES    # 50
 NAME_RE = shared.NAME_RE
-QUICK, DEEP = scanner.QUICK, scanner.DEEP
+QUICK, DEEP, UDP = scanner.QUICK, scanner.DEEP, scanner.UDP
+VIEWS = {"Quick scan": QUICK, "Deep scan": DEEP, "UDP scan": UDP}
 TOP_FINDINGS = 8                    # findings shown per device before "Show all"
 TICK, NO_TICK = "☑", "☐"  # ballot box with / without check
 
@@ -478,7 +479,7 @@ class ResultsWindow(ctk.CTkToplevel):
         head.grid_columnconfigure(0, weight=1)
         self.h_name = ctk.CTkLabel(head, text="", font=font(17, "bold"), text_color=TEXT, anchor="w")
         self.h_name.grid(row=0, column=0, sticky="w")
-        self.switch = ctk.CTkSegmentedButton(head, values=["Quick scan", "Deep scan"], font=font(12), height=30,
+        self.switch = ctk.CTkSegmentedButton(head, values=list(VIEWS), font=font(12), height=30,
                                              corner_radius=8, fg_color=SURFACE_2, selected_color=ACCENT,
                                              selected_hover_color=ACCENT_HOVER, unselected_color=SURFACE_2,
                                              unselected_hover_color=BORDER, text_color=TEXT, command=self._switch)
@@ -517,7 +518,7 @@ class ResultsWindow(ctk.CTkToplevel):
         for name, ip in self.app.devices:
             entry, busy = self._entry(name)
             res = scanflow.shown(entry)
-            risk = res["risk"] if res else "Not scanned"
+            risk = scanflow.device_risk(entry) or "Not scanned"
             scan = f"Scanning ({busy})" if busy else (f"{res['scan_type']}, {shared.age_text(res['scan']['scanned_at'])}" if res else "Not yet")
             rows.append((RISK_ORDER.get(risk, 9), name, risk, scan))
         rows.sort(key=lambda r: (r[0], r[1].lower()))
@@ -572,17 +573,17 @@ class ResultsWindow(ctk.CTkToplevel):
             return                                   # nothing changed: do not redraw
         self.drawn = sig
         self.h_name.configure(text=f"{self.current}   {ip}")
-        self.switch.set("Quick scan" if self.view == QUICK else "Deep scan")
+        self.switch.set(f"{self.view} scan")
         parts = []
         if busy:
             parts.append((f"A {busy.lower()} scan of this device is running now.\n\n", "muted"))
         if not res:
-            other = DEEP if self.view == QUICK else QUICK
-            parts.append((f"No {self.view.lower()} scan yet. ", ""))
-            parts.append(("Quick scans run by themselves every 30 minutes once scanning is allowed. "
-                          if self.view == QUICK else "Choose Deep scan this device to run one. ", "muted"))
-            if entry.get(other):
-                parts.append((f"A {other.lower()} scan is available: use the switch above.", "muted"))
+            parts.append((f"No {self.view} scan yet. ", ""))
+            parts.append(({QUICK: "Quick scans run by themselves every 30 minutes once scanning is allowed. ",
+                           DEEP: "Choose Deep scan this device to run one. ",
+                           UDP: "UDP scans run by themselves once a day once scanning is allowed. "}[self.view], "muted"))
+            if any(entry.values()):
+                parts.append(("Another scan is available: use the switch above.", "muted"))
             fill_text(self.text, parts)
             self.more_btn.configure(state="disabled", text="Show all findings")
             self.accept_btn.configure(state="disabled")
@@ -597,6 +598,9 @@ class ResultsWindow(ctk.CTkToplevel):
         parts.append((f"{res['scan_type']} scan finished {scan['scanned_at']} ({shared.age_text(scan['scanned_at'])}). ", "small"))
         if res["scan_type"] == QUICK:
             parts.append(("A quick scan checks every port that has a rule and the 200 most common ports.\n", "small"))
+        elif res["scan_type"] == UDP:
+            parts.append(("A UDP scan checks the services that use UDP, for example SNMP and TFTP. A silent port is unknown, "
+                          "not safe.\n", "small"))
         else:
             parts.append(("A deep scan checks every port that has a rule, the 1,000 most common ports and the operating system.\n", "small"))
         findings = res["findings"]
@@ -605,7 +609,7 @@ class ResultsWindow(ctk.CTkToplevel):
             parts.append(("\n", ""))
         for f in shown:
             parts.append((f"{f['risk']}", (f["risk"],)))
-            parts.append((f"   Port {f['port']}: {f['title']}\n", ("bold",)))
+            parts.append((f"   {f.get('where') or 'Port ' + str(f['port'])}: {f['title']}\n", ("bold",)))
             parts.append((f"Why it matters: {f['meaning']}\nHow to fix it: {f['action']}\n", ("muted",)))
             if f.get("sure"):                        # results saved by older versions do not have it
                 parts.append((f"How sure: {f['sure']}\n", ("muted",)))
@@ -620,7 +624,7 @@ class ResultsWindow(ctk.CTkToplevel):
 
     # ---- buttons
     def _switch(self, value):
-        self.view = QUICK if value.startswith("Quick") else DEEP
+        self.view = VIEWS[value]
         self.show_all = False
         self.draw()
 
@@ -1393,9 +1397,9 @@ class App(ctk.CTk):
         else:
             incident = "None"
         with shared.LOCK:
-            res = scanflow.shown(shared.STATE["scans"].get(name))
+            entry = shared.STATE["scans"].get(name)
+            res, risk = scanflow.shown(entry), scanflow.device_risk(entry) or "-"
         busy = self.busy.get(name)
-        risk = res["risk"] if res else "-"
         if busy:
             scan = f"Scanning ({busy})..."
         elif res:

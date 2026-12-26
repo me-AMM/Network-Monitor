@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sU -n -T4 -p 69,123,161,623,20000-20002 -oX x.xml 192.168.1.30">
+<scaninfo type="udp" protocol="udp" numservices="7" services="69,123,161,623,20000-20002"/>
+<host><status state="up"/><address addr="192.168.1.30" addrtype="ipv4"/>
+<ports><extraports state="closed" count="3"><extrareasons reason="port-unreach" count="3" proto="udp" ports="20000-20002"/></extraports>
+<port protocol="udp" portid="69"><state state="open|filtered" reason="no-response"/><service name="tftp" method="table" conf="3"/></port>
+<port protocol="udp" portid="123"><state state="closed" reason="port-unreach"/><service name="ntp" method="table" conf="3"/></port>
+<port protocol="udp" portid="161"><state state="open" reason="udp-response"/><service name="snmp" product="SNMPv1 server" extrainfo="public" method="probed" conf="10"/></port>
+<port protocol="udp" portid="623"><state state="open|filtered" reason="no-response"/><service name="asf-rmcp" method="table" conf="3"/></port></ports></host>
+<runstats><finished exit="success"/><hosts up="1" down="0" total="1"/></runstats></nmaprun>

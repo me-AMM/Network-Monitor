@@ -3,6 +3,8 @@
 Quick scan: every port that has a rule plus the 200 most common TCP ports, light version check, no DNS, no OS detection.
 Deep scan:  every port that has a rule plus the 1,000 most common, full version check and OS detection (as
             Administrator). On demand only.
+UDP scan:   the ports whose rule says udp. Once a day per device. First a quick look, then a version check of only the
+            ports that answered: checking silent ports takes many times longer and rarely tells us more.
 
 Do not add nmap's --open option: it leaves out devices without open ports, so they look switched off.
 """
@@ -13,12 +15,13 @@ import monitor, parser, rules
 SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 NMAP_PATHS = [r"C:\Program Files (x86)\Nmap\nmap.exe", r"C:\Program Files\Nmap\nmap.exe"]
 
-QUICK, DEEP = "Quick", "Deep"
+QUICK, DEEP, UDP = "Quick", "Deep", "UDP"
 QUICK_ARGS = ["-sV", "--version-light", "-n", "--max-retries", "1",
               "--host-timeout", "90s", "-T4"]
 DEEP_ARGS = ["-sV", "-T4", "--host-timeout", "240s"]
 COMMON = {QUICK: 200, DEEP: 1000}          # how many of nmap's most common ports are added to the rule ports
-TIMEOUT = {QUICK: 120, DEEP: 300}          # seconds before the app stops a stuck nmap
+UDP_ARGS = ["-sU", "-n", "--max-retries", "1", "--host-timeout", "240s", "-T4"]
+TIMEOUT = {QUICK: 120, DEEP: 300, UDP: 300}          # seconds before the app stops a stuck nmap
 
 # How many nmap runs may work at the same time. One run per device keeps results coming in as each device
 # finishes. Measure in your own lab with:  python benchmark.py  and change this number if needed.
@@ -71,7 +74,16 @@ def tcp_ports(nmap, kind):
     return parser.port_text(with_rule | common_ports(nmap, COMMON[kind]))
 
 
+def udp_ports():
+    try:
+        return parser.port_text(n for n, r in rules.load_rules().items() if "udp" in r["protocol"])
+    except rules.RulesError:                               # scanflow.build_result reports this
+        return "161"
+
+
 def build_command(nmap, ip, kind, out, admin):
+    if kind == UDP:
+        return [nmap] + UDP_ARGS + ["-p", udp_ports(), "-oX", out, ip]
     args = QUICK_ARGS if kind == QUICK else (["-O"] if admin else []) + DEEP_ARGS
     return [nmap] + args + ["-p", tcp_ports(nmap, kind), "-oX", out, ip]
 
@@ -93,8 +105,26 @@ def _clean_old(ip, kind):
             pass
 
 
+def _identify_udp(nmap, ip, scan, out):
+    """The second, slower step: ask only the ports that answered what they are. Without a result they stay "not confirmed"."""
+    if scan["status"] != "ok" or not scan["ports"]:
+        return
+    second = out[:-4] + "_names.xml"
+    try:
+        with _SLOTS:
+            run_nmap([nmap] + UDP_ARGS + ["-sV", "--version-light", "-p", parser.port_text(p["port"] for p in scan["ports"]),
+                                          "-oX", second, ip], TIMEOUT[UDP])
+        named = {p["port"]: p for p in parser.parse_xml(second)["ports"]}
+        scan["ports"] = [named.get(p["port"], p) for p in scan["ports"]]
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    finally:
+        if os.path.exists(second):
+            os.remove(second)
+
+
 def scan_device(ip, kind=DEEP):
-    kind = QUICK if kind == QUICK else DEEP
+    kind = kind if kind in (QUICK, UDP) else DEEP
     try:
         ip = str(ipaddress.IPv4Address(str(ip).strip()))
     except ValueError:
@@ -122,6 +152,8 @@ def scan_device(ip, kind=DEEP):
     scan = parser.parse_xml(out)
     scan["ip"] = scan["ip"] or ip
     scan["scan_type"] = kind
+    if kind == UDP:
+        _identify_udp(nmap, ip, scan, out)
     if kind == DEEP and not admin:
         scan["note"] = "Run the app as Administrator for operating-system detection."
     _clean_old(ip, kind)

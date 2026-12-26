@@ -1,7 +1,7 @@
 """Device type guess and a short plain-English summary. No AI, only templates."""
 import csv, os
 
-import monitor
+import monitor, parser
 
 TYPES_FILE = monitor.data_file("device_types.csv")
 
@@ -35,9 +35,21 @@ def rank(dtype):
     return 5
 
 
+def _udp_summary(scan, findings):
+    n = len(findings)
+    text = f"{n} UDP service{'s' if n != 1 else ''} answered." if n else "No UDP service answered."
+    silent = len(parser.port_set(scan.get("unknown_ports", "")) or ())
+    if silent:
+        text += (f" {silent} port{'s' if silent != 1 else ''} gave no answer, so it is not known whether they are open or "
+                 f"blocked: {scan['unknown_ports']}.")
+    return text
+
+
 def summary(scan, findings):
     if scan.get("status") != "ok":
         return f"The scan could not finish. {scan.get('error', '')}".strip()
+    if scan.get("scan_type") == "UDP":
+        return _udp_summary(scan, findings)
     dtype = device_type(scan)
     text = f"This looks like: {dtype.replace('Likely ', '').lower()}." if dtype != "Unknown device" else "The type of this device could not be worked out."
     if scan.get("os_guess"):

@@ -8,7 +8,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,20}$")
 LOCK = threading.RLock()
 STATE = {"devices": [], "snaps": {}, "reports": [], "scans": {},
          "moves": {},         # name -> {"old_ip", "new_ip", "mac", "found_at"}: waiting for an admin to confirm
-         "busy": {}}          # name -> "Quick" or "Deep" while a scan runs
+         "busy": {}}          # name -> "Quick", "Deep" or "UDP" while a scan runs
 WEB_COMMANDS = queue.Queue()          # the web page asks the window to apply changes through this
 WEB = {"port": None, "error": "", "first_run": False, "scheme": "http", "busy": False}
 

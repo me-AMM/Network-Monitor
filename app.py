@@ -217,7 +217,7 @@ def run_headless(svc, allow_scans):
     if not svc.has_consent():
         say("  Scans:          OFF until you allow them. Restart with --allow-scans (only for devices you own or may test).")
     else:
-        say("  Scans:          quick scan of each device every 30 minutes (deep scans are started from the desktop window)")
+        say("  Scans:          quick scan of each device every 30 minutes, UDP scan once a day (deep scans are started from the desktop window)")
     if svc.cfg["email_enabled"]:
         problem = mailer.problem_with(svc.cfg)
         say(f"  Email alerts:   to {svc.cfg['mail_to']}" if not problem else f"  Email alerts:   ON, but {problem}")

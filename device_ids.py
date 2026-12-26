@@ -11,7 +11,7 @@ When does a device keep its ID (and so its baseline and scan results)?
 import json, os, re, secrets, threading
 
 LOCK = threading.RLock()        # take this one before monitor.FILE_LOCK, never the other way round
-KINDS = ("quick", "deep")
+KINDS = ("quick", "deep", "udp")
 
 
 def _registry(folder):

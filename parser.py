@@ -9,7 +9,7 @@ def now():
 
 def empty_scan(ip="", status="ok", error=""):
     return {"ip": ip, "scanned_at": now(), "status": status, "error": error, "os_guess": "", "vendor": "",
-            "mac": "", "hostname": "", "note": "", "ports": [], "scan_type": "", "scanned_ports": ""}
+            "mac": "", "hostname": "", "note": "", "ports": [], "scan_type": "", "scanned_ports": "", "unknown_ports": ""}
 
 
 def port_set(spec):
@@ -39,6 +39,15 @@ def port_text(ports):
     return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
 
 
+def _closed_ports(host):
+    """nmap lists each closed port, or groups many of them in one <extraports> element."""
+    out = {int(p.get("portid", 0)) for p in host.findall("ports/port")
+           if p.find("state") is not None and p.find("state").get("state") == "closed"}
+    for group in host.findall("ports/extraports[@state='closed']/extrareasons"):
+        out |= port_set(group.get("ports", "")) or set()
+    return out
+
+
 def parse_xml(path):
     scan = empty_scan()
     try:
@@ -48,7 +57,7 @@ def parse_xml(path):
         return scan
     args = (root.get("args") or "").split()
     scan["ip"] = args[-1] if args else ""
-    info = [s.get("services") or "" for s in root.findall("scaninfo") if (s.get("protocol") or "tcp") == "tcp"]
+    info = [s.get("services") or "" for s in root.findall("scaninfo")]      # one scan is only TCP or only UDP
     scan["scanned_ports"] = ",".join(i for i in info if i)
     # Only a completed scan of a device that answered is "ok". Every other status closes no incidents.
     finished, hosts = root.find("runstats/finished"), root.find("runstats/hosts")
@@ -79,9 +88,15 @@ def parse_xml(path):
             continue
         svc = p.find("service")
         get = (lambda k: (svc.get(k) or "") if svc is not None else "")
+        extra = get("extrainfo") if get("name") == "snmp" else ""          # the password (community) that worked
         scan["ports"].append({"port": int(p.get("portid", 0)), "protocol": p.get("protocol") or "tcp",
                               "service": get("name"), "product": get("product"), "version": get("version"),
-                              "method": get("method"), "tunnel": get("tunnel")})         # used by matching.py
+                              "method": get("method"), "tunnel": get("tunnel"), "extra": extra})         # used by matching.py
+    if root.find("scaninfo[@protocol='udp']") is not None:
+        # An answer means open, a "nothing here" reply means closed. Everything else is unknown.
+        judged = {p["port"] for p in scan["ports"]} | _closed_ports(host)
+        scan["unknown_ports"] = port_text((port_set(scan["scanned_ports"]) or set()) - judged)
+        scan["scanned_ports"] = port_text(judged)
     best, best_acc = "", -1
     for m in host.findall("os/osmatch"):
         try:
