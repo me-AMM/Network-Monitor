@@ -1,4 +1,8 @@
-NETWORK MONITOR - PHASE 2 REAL DETECTION (not released yet)
+NETWORK MONITOR 4.3.0 - SECURITY FIX AND REAL DETECTION
+
+SECURITY: upgrade from any older version and set new passwords. See "Security" under Bug fixes.
+
+Real detection:
 
 - Scans look at every port that has a rule. The quick scan of 4.2.0 covered 31 of the 85 rules that open incidents and
   the deep scan 52. Old baselines learn the added ports quietly.
@@ -12,7 +16,7 @@ NETWORK MONITOR - PHASE 2 REAL DETECTION (not released yet)
 - After upgrading, new incidents may appear (ports that were never scanned before) and some may close (another
   service was recognised there).
 
-NETWORK MONITOR - PHASE 1 BUG FIXES (not released yet)
+Bug fixes:
 
 - Security: every Windows user of the PC could read the settings, password files, keys and mailbox, and could
   forge an admin sign-in with secret.key. All data is now in the data folder, which only Administrators and

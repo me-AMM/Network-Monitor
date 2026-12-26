@@ -20,7 +20,7 @@
 ; The files keep their normal formats (no encryption).
 
 #define AppName "Network Monitor"
-#define AppVersion "4.2.0"
+#define AppVersion "4.3.0"
 #define AppPublisher "Project 76"
 #define ExeName "NetworkMonitor.exe"
 #define TaskName "Network Monitor"

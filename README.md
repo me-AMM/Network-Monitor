@@ -35,7 +35,7 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
 irm https://raw.githubusercontent.com/me-AMM/Network-Monitor/main/install.ps1 | iex
 ```
 
-It downloads `NetworkMonitor-Setup.exe` from the latest published Release, checks its SHA-256 against the value pinned in `install.ps1` (and refuses to run anything that does not match), runs the setup as Administrator, and deletes the downloaded file afterwards. Nothing is built on your PC and no source code is left on it.
+It downloads `NetworkMonitor-Setup.exe` from the Release that `install.ps1` names, checks its SHA-256 against the value pinned in `install.ps1` (and refuses to run anything that does not match), runs the setup as Administrator, and deletes the downloaded file afterwards. Nothing is built on your PC and no source code is left on it.
 
 Or download **`NetworkMonitor-Setup.exe`** from [Releases](https://github.com/me-AMM/Network-Monitor/releases) yourself:
 
@@ -45,7 +45,7 @@ Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole 
 
 On a Windows PC, double-click **`build.bat`** and say Yes to the Administrator question. That one file does everything: it uses Python 3.13, 3.12 or 3.11 (installing 3.13 with winget if none is there; newer Pythons such as 3.15 are not used because PyInstaller cannot yet pack them fully) and installs Inno Setup with winget if it is missing, installs the packages, builds `NetworkMonitor.exe` (the whole app in one file), checks that the new exe can load all its parts, and makes `NetworkMonitor-Setup.exe`. At the end it offers to install the app on that PC.
 
-It also writes the new setup file's version and SHA-256 into `install.ps1` (via `pin_release.ps1`). To publish: commit and push `install.ps1` with your changes, then create a GitHub Release tagged `v<version>` (e.g. `v4.2.0`) and attach `NetworkMonitor-Setup.exe` and `NetworkMonitor-Setup.exe.sha256`. If `install.ps1` and the Release don't match, the one-command install refuses to run.
+It also writes the new setup file's version and SHA-256 into `install.ps1` (via `pin_release.ps1`). To publish: commit and push `install.ps1` with your changes, then create a GitHub Release tagged `v<version>` (e.g. `v4.3.0`) and attach `NetworkMonitor-Setup.exe` and `NetworkMonitor-Setup.exe.sha256`. If `install.ps1` and the Release don't match, the one-command install refuses to run.
 
 To run straight from source instead (after `build.bat` ran once), use `start.bat`, or from a Command Prompt opened as Administrator:
 
@@ -66,7 +66,7 @@ Copy `settings.example.json` to `data\settings.json` and `devices.example.csv` t
 
 ## Tests
 
-No network needed (one test scans this PC itself, 127.0.0.1, when nmap is installed):
+No network needed (some tests scan this PC itself, 127.0.0.1, when nmap is installed):
 
 ```bat
 python selftest.py
@@ -79,6 +79,13 @@ python test_scan_states.py
 python test_locked_csv.py
 python test_device_ids.py
 python test_data_dir.py
+python test_rules.py
+python test_ports.py
+python test_matching.py
+python test_udp.py
+python test_ping.py
+python test_references.py
+python test_release.py
 ```
 
 ## Tech

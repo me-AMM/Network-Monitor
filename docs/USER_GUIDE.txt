@@ -48,7 +48,7 @@ Double-click build.bat and say Yes to the Administrator question. It does everyt
   6. install.ps1 gets the new setup file's version and SHA-256 (pin_release.ps1), so the one-command
      install only runs this exact file
 To publish a version: push the code (with the updated install.ps1), then on GitHub make a Release with the
-tag v<version> (for example v4.2.0) and attach NetworkMonitor-Setup.exe and NetworkMonitor-Setup.exe.sha256.
+tag v<version> (for example v4.3.0) and attach NetworkMonitor-Setup.exe and NetworkMonitor-Setup.exe.sha256.
 Until the Release exists, the one-command install downloads nothing; if install.ps1 and the Release do not
 match, it refuses to install.
 Step 3 ends by starting the new exe once in a check mode that loads its HTTPS, web page, mail server and tray
@@ -309,6 +309,7 @@ FILES YOU CAN EDIT
 TESTS AND TOOLS
 - python test_scan_states.py, test_locked_csv.py, test_device_ids.py, test_data_dir.py   the Phase 1 fixes
 - python test_rules.py, test_ports.py, test_matching.py, test_udp.py, test_ping.py, test_references.py   Phase 2
+- python test_release.py   the version number is the same everywhere
 - python benchmark.py compare   how long the new scans take on your own devices, next to 4.2.0
 - python selftest.py   checks the scan chain using the sample scans (no network needed)
 - python test_v2.py    checks the version 2 features and the dashboards (no network needed)
