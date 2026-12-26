@@ -7,7 +7,7 @@ rules upload/restore, moved-device detection and the web page.
 import copy, csv, json, os, queue, shutil, tempfile, time
 from datetime import datetime, timedelta
 
-import monitor, parser, rules, scan_incidents, scanflow, scheduler, shared, discovery
+import device_ids, monitor, parser, rules, scan_incidents, scanflow, scheduler, shared, discovery
 
 tmp = tempfile.mkdtemp()
 here = os.path.dirname(os.path.abspath(__file__))
@@ -202,16 +202,17 @@ run(quick)
 check("a different MAC at the same IP opens Device changed (MAC)", "Device changed (MAC)" in opened("web1"))
 
 print("-- version 1 files")
+res = scanflow.build_result("old1", "192.168.1.10", copy.deepcopy(deep))
 reset_incidents()
 os.makedirs(scan_incidents.SCAN_DIR, exist_ok=True)
 with open(os.path.join(scan_incidents.SCAN_DIR, "baseline_old1.json"), "w") as f:
     json.dump(deep, f)
-check("a version 1 baseline becomes the Deep baseline", scan_incidents.load_baseline("old1", "Deep")["ports"] == deep["ports"])
-res = scanflow.build_result("old1", "192.168.1.10", copy.deepcopy(deep))
 v1 = dict(res)
 v1.pop("scan_type")
 with open(os.path.join(scanflow.SCAN_DIR, "latest_old1.json"), "w") as f:
     json.dump(v1, f)
+device_ids.sync(scanflow.SCAN_DIR, [("old1", deep["ip"])])            # what the program does when it starts
+check("a version 1 baseline becomes the Deep baseline", scan_incidents.load_baseline("old1", "Deep")["ports"] == deep["ports"])
 latest = scanflow.load_latest_all()
 check("a version 1 scan result loads as Deep", latest["old1"]["Deep"] and latest["old1"]["Quick"] is None)
 qres = scanflow.build_result("old1", "192.168.1.10", copy.deepcopy(quick))

@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import csv, ipaddress, os, queue, subprocess, sys, threading, time
 
-import csv_safe, devices_io, discovery, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared
+import csv_safe, device_ids, devices_io, discovery, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared
 from worker import MonitorWorker
 
 try:
@@ -96,11 +96,24 @@ class Service:
         self.worker = self.scans = None
         self.web_url = self.mailbox_url = ""
         self.devices, self.load_problem = load_devices()
+        self.ids_retry = None
+        if self.devices:                       # an empty or unreadable list says nothing about the devices
+            self._save_ids(device_ids.sync, list(self.devices))
+        saved_scans = scanflow.load_latest_all()
         with shared.LOCK:
             shared.STATE["devices"] = list(self.devices)
             names = {n for n, _ in self.devices}
-            shared.STATE["scans"] = {n: r for n, r in scanflow.load_latest_all().items() if n in names}
+            shared.STATE["scans"] = {n: r for n, r in saved_scans.items() if n in names}
         self.mailer = mailer.Mailer(lambda: self.cfg, lambda text: self.events.put(("alert", text)), self.stopping)
+
+    def _save_ids(self, change, *args):
+        """change = device_ids.sync or device_ids.move. When the disk refuses, it is tried again every round."""
+        try:
+            change(scanflow.SCAN_DIR, *args)
+            self.ids_retry = None
+        except OSError:
+            self.ids_retry = (change, *args)
+            monitor.warn("Could not write scans\\device_ids.json. It will be tried again. Check the free disk space.")
 
     # ---- start and stop
     def start(self, with_web=True):
@@ -273,6 +286,8 @@ class Service:
         elif kind == "round":
             self.checking = False
             self.last_round = ev[2]
+            if self.ids_retry:
+                self._save_ids(*self.ids_retry)
         elif kind == "next":
             self.deadline = ev[1]
         elif kind == "alert":
@@ -345,6 +360,7 @@ class Service:
             write_devices(devices)
         except PermissionError:
             return "devices.csv is open in another program. Close it and save again."
+        self._save_ids(device_ids.sync, list(devices))     # a new IP address starts with a new baseline
         new = dict(devices)
         events.audit("DEVICES_SAVED", who or events.desktop_actor(), "web" if (who or "").startswith("web") else "desktop",
                      added=sorted(set(new) - set(old)), removed=sorted(set(old) - set(new)),
@@ -492,6 +508,7 @@ class Service:
                 shared.STATE["moves"][name] = pending
             self._alert("devices.csv is open in another program. Close it and try again.")
             return
+        self._save_ids(device_ids.move, name, new_ip)
         self.devices = devices
         with shared.LOCK:
             shared.STATE["devices"] = list(devices)

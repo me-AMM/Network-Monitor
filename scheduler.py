@@ -126,6 +126,8 @@ class ScanScheduler(threading.Thread):
                 self.last[name] = t                    # next Quick scan waits for the device's next slot
                 if name in self.offset:
                     self.due[name] = next_slot(self.offset[name], t + MIN_GAP)
+                    if not still_here:
+                        self.due[name] = t             # it has a new IP address: scan that one straight away
                 if not still_here:                     # removed or given a new IP while scanning
                     with shared.LOCK:
                         entry = shared.STATE["scans"].get(name)

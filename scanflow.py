@@ -3,20 +3,16 @@
 Each device keeps its latest Quick result and its latest Deep result:
 shared.STATE["scans"][name] = {"Quick": result or None, "Deep": result or None}
 """
-import glob, json, os, re
+import json, os
 
-import monitor, scanner, rules, explain, scan_incidents, shared
+import device_ids, monitor, scanner, rules, explain, scan_incidents, shared
 
 SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
 
 
-def _safe(name):
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
-
-
 def _latest_path(name, kind):
-    return os.path.join(SCAN_DIR, f"latest_{_safe(name)}_{kind.lower()}.json")
+    return device_ids.file_path(SCAN_DIR, "latest", name, kind)
 
 
 def _save(result):
@@ -46,12 +42,16 @@ def store(result):
 
 
 def run_scan(name, ip, kind=QUICK):
-    result = build_result(name, ip, scanner.scan_device(ip, kind))
-    try:
-        _save(result)
-    except OSError:
-        result["problem"] = result["problem"] or "Could not save the scan result in the scans folder."
-    store(result)
+    scan = scanner.scan_device(ip, kind)
+    with device_ids.LOCK:                      # the device list cannot change between this check and the saving
+        if not device_ids.is_current(SCAN_DIR, name, ip):
+            return {"name": name, "ip": ip, "scan_type": kind, "discarded": True}     # removed or new IP meanwhile
+        result = build_result(name, ip, scan)
+        try:
+            _save(result)
+        except OSError:
+            result["problem"] = result["problem"] or "Could not save the scan result in the scans folder."
+        store(result)
     return result
 
 
@@ -86,28 +86,32 @@ def accept_baseline(name, kind):
         res = (shared.STATE["scans"].get(name) or {}).get(kind)
     if not res or res["scan"]["status"] != "ok":
         return False
-    scan_incidents.accept_baseline(name, res["scan"])
-    res["incidents"] = scan_incidents.process_scan(name, res["scan"], res["findings"])
-    try:
-        _save(res)
-    except OSError:
-        pass
+    with device_ids.LOCK:
+        scan_incidents.accept_baseline(name, res["scan"])
+        res["incidents"] = scan_incidents.process_scan(name, res["scan"], res["findings"])
+        try:
+            _save(res)
+        except OSError:
+            pass
     return True
 
 
 def load_latest_all():
+    """The saved results of every device in the list: {name: {"Quick": result or None, "Deep": result or None}}"""
     out = {}
-    for path in glob.glob(os.path.join(SCAN_DIR, "latest_*.json")):
-        try:
-            with open(path, encoding="utf-8") as f:
-                r = json.load(f)
-            if "scan_type" not in r:                  # version 1 result = thorough scan = Deep
-                r["scan_type"] = r["scan"]["scan_type"] = DEEP
-            r["scan"].setdefault("scan_type", r["scan_type"])
-            slot = out.setdefault(r["name"], {QUICK: None, DEEP: None})
-            old = slot.get(r["scan_type"])
-            if old is None or old["scan"]["scanned_at"] <= r["scan"]["scanned_at"]:
-                slot[r["scan_type"]] = r
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
+    try:
+        entries = device_ids.load(SCAN_DIR)
+    except OSError:
+        entries = {}
+    for name, entry in entries.items():
+        for kind in (QUICK, DEEP):
+            try:
+                with open(_latest_path(name, kind), encoding="utf-8") as f:
+                    r = json.load(f)
+                r["scan_type"] = r["scan"]["scan_type"] = kind        # version 1 results have no scan type
+                r["scan"]["scanned_at"]                               # a result without a time cannot be used
+                r["ip"] = entry["ip"] or r["ip"]                      # after a confirmed move: the new address
+                out.setdefault(name, {QUICK: None, DEEP: None})[kind] = r
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
     return out

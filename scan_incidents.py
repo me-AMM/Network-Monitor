@@ -1,6 +1,6 @@
 """Opens, keeps and closes scan incidents in incident_reports.csv (same file as the ping incidents).
 
-Each device has two baselines, one per scan type: the first Quick scan and the first Deep scan (or the one
+Each device (see device_ids.py) has two baselines, one per scan type: the first Quick scan and the first Deep scan (or the one
 you accept as normal). A scan is only compared with the baseline of its own type, so a Quick scan never
 reports ports as "new" just because it looked at fewer ports than a Deep scan.
 
@@ -13,7 +13,7 @@ Who may close what:
 """
 import json, os, re
 
-import monitor, parser
+import device_ids, monitor, parser
 
 PREFIXES = monitor.SCAN_PREFIXES
 CHANGE_PREFIXES = ("New open port", "Software changed", "Device changed")
@@ -22,27 +22,11 @@ SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
 _PORT_KEY = re.compile(r"\(port (\d+)\)$")
 
 
-def _safe(name):
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
-
-
 def _baseline_path(name, kind=DEEP):
-    return os.path.join(SCAN_DIR, f"baseline_{_safe(name)}_{kind.lower()}.json")
-
-
-def _migrate(name):
-    """Version 1 kept one baseline from the thorough scan. It becomes the Deep baseline."""
-    old = os.path.join(SCAN_DIR, f"baseline_{_safe(name)}.json")
-    new = _baseline_path(name, DEEP)
-    if os.path.exists(old) and not os.path.exists(new):
-        try:
-            os.replace(old, new)
-        except OSError:
-            pass
+    return device_ids.file_path(SCAN_DIR, "baseline", name, kind)
 
 
 def load_baseline(name, kind=DEEP):
-    _migrate(name)
     try:
         with open(_baseline_path(name, kind), encoding="utf-8") as f:
             base = json.load(f)
