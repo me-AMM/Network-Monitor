@@ -1,21 +1,23 @@
 """Runs nmap on one IP address and returns the scan dictionary.
 
-Quick scan: the 200 most common TCP ports, light version check, no DNS, no OS detection. A few seconds per device.
-Deep scan:  the 1,000 most common TCP ports, full version check and OS detection (as Administrator). On demand only.
+Quick scan: every port that has a rule plus the 200 most common TCP ports, light version check, no DNS, no OS detection.
+Deep scan:  every port that has a rule plus the 1,000 most common, full version check and OS detection (as
+            Administrator). On demand only.
 
 Do not add nmap's --open option: it leaves out devices without open ports, so they look switched off.
 """
-import glob, ipaddress, json, os, shutil, subprocess, sys, threading, time
+import glob, ipaddress, json, os, re, shutil, subprocess, sys, threading, time
 
-import monitor, parser
+import monitor, parser, rules
 
 SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 NMAP_PATHS = [r"C:\Program Files (x86)\Nmap\nmap.exe", r"C:\Program Files\Nmap\nmap.exe"]
 
 QUICK, DEEP = "Quick", "Deep"
-QUICK_ARGS = ["-sV", "--version-light", "--top-ports", "200", "-n", "--max-retries", "1",
+QUICK_ARGS = ["-sV", "--version-light", "-n", "--max-retries", "1",
               "--host-timeout", "90s", "-T4"]
 DEEP_ARGS = ["-sV", "-T4", "--host-timeout", "240s"]
+COMMON = {QUICK: 200, DEEP: 1000}          # how many of nmap's most common ports are added to the rule ports
 TIMEOUT = {QUICK: 120, DEEP: 300}          # seconds before the app stops a stuck nmap
 
 # How many nmap runs may work at the same time. One run per device keeps results coming in as each device
@@ -45,10 +47,33 @@ def run_nmap(cmd, timeout):
                           stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def common_ports(nmap, how_many):
+    """The most common open TCP ports, from the list that comes with nmap. (nmap cannot combine its own
+    --top-ports option with a list of ports.) If that list is missing: ports 1 to 1024."""
+    seen = {}
+    try:
+        with open(os.path.join(os.path.dirname(nmap), "nmap-services"), encoding="utf-8", errors="replace") as f:
+            for line in f:                                 # name <tab> 22/tcp <tab> how often it was found open
+                m = re.match(r"\S+\s+(\d+)/tcp\s+([\d.]+)", line)
+                if m:
+                    seen[int(m.group(1))] = float(m.group(2))
+    except OSError:
+        pass
+    return set(sorted(seen, key=seen.get, reverse=True)[:how_many]) or set(range(1, 1025))
+
+
+def tcp_ports(nmap, kind):
+    """What a scan looks at: every port that has a rule (yours too) and the common ports."""
+    try:
+        with_rule = set(rules.load_rules())
+    except rules.RulesError:                               # scanflow.build_result reports this
+        with_rule = set()
+    return parser.port_text(with_rule | common_ports(nmap, COMMON[kind]))
+
+
 def build_command(nmap, ip, kind, out, admin):
-    if kind == QUICK:
-        return [nmap] + QUICK_ARGS + ["-oX", out, ip]
-    return [nmap] + (["-O"] if admin else []) + DEEP_ARGS + ["-oX", out, ip]
+    args = QUICK_ARGS if kind == QUICK else (["-O"] if admin else []) + DEEP_ARGS
+    return [nmap] + args + ["-p", tcp_ports(nmap, kind), "-oX", out, ip]
 
 
 def _failed(ip, kind, error):

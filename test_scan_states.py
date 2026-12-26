@@ -70,10 +70,11 @@ class ScanStates(unittest.TestCase):
         for kind in (scanner.QUICK, scanner.DEEP):
             out = os.path.join(scanner.SCAN_DIR, f"real_{kind}.xml")
             cmd = scanner.build_command(scanner.find_nmap(), "127.0.0.1", kind, out, admin=False)
-            if "--top-ports" in cmd:
-                i = cmd.index("--top-ports")
-                del cmd[i:i + 2]
-            cmd[1:1] = ["-p", str(port)]              # the app's own options, but only this one port
+            for option in ("-p", "--top-ports"):      # the app's own options, but only this one port
+                if option in cmd:
+                    i = cmd.index(option)
+                    del cmd[i:i + 2]
+            cmd[1:1] = ["-p", str(port)]
             scanner.run_nmap(cmd, 60)
             scan = parser.parse_xml(out)
             self.assertEqual((scan["status"], scan["ports"]), ("ok", []), kind)

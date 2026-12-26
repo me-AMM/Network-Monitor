@@ -8,6 +8,8 @@ Who may close what:
 - A Quick scan closes only incidents a Quick scan found, and only for ports the Quick scan looked at.
 - A Deep scan closes its own incidents, and also Quick incidents it can judge (it looks at every port the
   Quick scan looks at).
+- A port the baseline scan did not look at (an upgrade or a new rule added it) is never "new". The first scan that
+  does look at it adds it to the baseline (_learn_added_ports). A risky service there still opens its incident.
 - "Accept as normal" closes the change incidents (new port, software, MAC) of that scan type.
   Accepting a Deep scan also closes the Quick ones and starts a fresh Quick baseline.
 """
@@ -64,6 +66,23 @@ def _covered(*scans):
     return out
 
 
+def _looked_at(base):
+    """The ports a baseline can judge. Very old baselines have no list: then only the ports that were open."""
+    return parser.port_set(base.get("scanned_ports", "")) or {p["port"] for p in base.get("ports", [])}
+
+
+def _learn_added_ports(name, scan, base, kind):
+    """Adds the ports this scan looked at and the baseline did not. Ports the baseline knows are not touched."""
+    known = _looked_at(base)
+    added = (parser.port_set(scan.get("scanned_ports", "")) or set()) - known
+    if not added:
+        return
+    base["ports"] = base.get("ports", []) + [p for p in scan["ports"] if p["port"] in added]
+    base["scanned_ports"] = parser.port_text(known | added)
+    save_baseline(name, base, kind)
+    monitor.log_text(f"{monitor.now()} | {name:<10} | {kind} scan now also checks {len(added)} more ports; what is open there now counts as normal")
+
+
 def _wanted(scan, findings, base, limit=None):
     """The incidents this scan says should be open, compared with `base` (a baseline of the same type).
     limit = only look at these ports (None = all)."""
@@ -75,8 +94,9 @@ def _wanted(scan, findings, base, limit=None):
             risky.add(f["port"])
     if not base:
         return want
-    both = _covered(scan, base)
-    seen_by_both = (lambda n: inside(n)) if both is None else (lambda n: n in both and inside(n))
+    known = _looked_at(base)
+    no_lists = _covered(scan, base) is None              # nmap always writes the list; only hand-made scans have none
+    seen_by_both = lambda n: (no_lists or n in known) and inside(n)
     old = {p["port"]: p for p in base.get("ports", [])}
     for p in scan["ports"]:
         n = p["port"]
@@ -157,6 +177,8 @@ def process_scan(name, scan, findings, opened=None):
         for k in close:
             monitor.resolve_incident(name, monitor.now(), None, k)
             changed.append(open_now[k]["incident_id"])
+    if base:
+        _learn_added_ports(name, scan, base, kind)
     return changed
 
 

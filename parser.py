@@ -28,6 +28,17 @@ def port_set(spec):
     return out or None
 
 
+def port_text(ports):
+    """The opposite of port_set: {1, 2, 3, 80} -> '1-3,80'."""
+    out = []
+    for p in sorted(ports):
+        if out and p == out[-1][1] + 1:
+            out[-1][1] = p
+        else:
+            out.append([p, p])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
 def parse_xml(path):
     scan = empty_scan()
     try:

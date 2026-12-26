@@ -596,9 +596,9 @@ class ResultsWindow(ctk.CTkToplevel):
             parts.append((res["problem"] + "\n", "error"))
         parts.append((f"{res['scan_type']} scan finished {scan['scanned_at']} ({shared.age_text(scan['scanned_at'])}). ", "small"))
         if res["scan_type"] == QUICK:
-            parts.append(("A quick scan checks the 200 most common ports.\n", "small"))
+            parts.append(("A quick scan checks every port that has a rule and the 200 most common ports.\n", "small"))
         else:
-            parts.append(("A deep scan checks the 1,000 most common ports and the operating system.\n", "small"))
+            parts.append(("A deep scan checks every port that has a rule, the 1,000 most common ports and the operating system.\n", "small"))
         findings = res["findings"]
         shown = findings if self.show_all else findings[:TOP_FINDINGS]
         if findings:
