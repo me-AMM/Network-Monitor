@@ -160,11 +160,9 @@ class MonitorWorker(threading.Thread):
                 st["prev_status"], st["prev_time"] = before, st["time"]
             st["status"], st["time"] = result, ts
             monitor.log_change(name, ip, before, result, ts)
-            before_rules = st.pop("retry", before)
             try:
-                st["incident"] = monitor.apply_incident_rules(name, ip, before_rules, result, ts)
+                monitor.apply_incident_rules(st, name, ip, result, ts)
             except OSError:                    # not even the journal could be written: try again next round
-                st["retry"] = before_rules
                 self._alert("Could not record an incident. It will be tried again. Check the free disk space.")
             if result == "reachable":
                 self.swept.discard(name)

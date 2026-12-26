@@ -49,6 +49,9 @@ class LockedCsv(unittest.TestCase):
         self.told = []
         self.listener = lambda event, row: self.told.append((event, row["incident_type"]))
         monitor.LISTENERS.append(self.listener)
+        patch = mock.patch.object(monitor, "FAILS_BEFORE_INCIDENT", 1)      # these tests are about files, not about counting
+        patch.start()
+        self.addCleanup(patch.stop)
         self.worker = worker.MonitorWorker(DEV, queue.Queue())
         self.worker.states["cam"] = self.worker._fresh("cam")
 

@@ -33,6 +33,7 @@ LOG_DIR = os.path.join(DATA_DIR, "logs")                    # older days: logs/m
 INCIDENT_FILE = os.path.join(DATA_DIR, "incident_reports.csv")
 ARCHIVE_FILE = os.path.join(DATA_DIR, "incident_archive.csv")   # resolved incidents older than ARCHIVE_AFTER_DAYS
 INTERVAL = 30                                               # seconds between checks
+FAILS_BEFORE_INCIDENT = 3                                   # one lost ping is normal, three in a row are an outage
 LOG_KEEP_DAYS = 14                                          # rotated status logs are kept this many days
 ARCHIVE_AFTER_DAYS = 90                                     # resolved incidents move to the archive after this
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"                           # one timestamp format for everything
@@ -522,22 +523,23 @@ def get_all_incidents():
         return _archived_rows() + current
 
 
-def apply_incident_rules(name, ip, before, result, ts):
-    """The rules from the slides, using the same check result as the status screen.
-
-    before = status of the device before this check
-    result = status from this check
-    """
-    if result == "no_response":
-        # reachable, then no response -> open ONE incident at the first failed check
-        # repeated failure            -> create_incident does nothing, same incident stays open
-        # first check fails           -> before is not_checked, so no incident yet
-        if before == "reachable":
-            create_incident(name, ip, ts)
-    elif get_open_incident(name, "No ping response"):
-        # reply after an outage -> close the incident and save the recovery time
-        resolve_incident(name, ts)
-    return get_open_incident(name)
+def apply_incident_rules(st, name, ip, result, ts):
+    """Opens or closes the ping incident of one device after a check, and keeps the count of failed checks in `st`
+    (the device's state). When the incident cannot be saved this raises OSError, and the next check tries it again."""
+    if result == "reachable":
+        st["fails"], st["seen"] = 0, True
+    else:
+        st["fails"] = st.get("fails", 0) + 1
+        if st["fails"] == 1:
+            st["down_since"] = ts
+    is_open = get_open_incident(name, "No ping response")
+    if is_open and result == "reachable":
+        old = next(r["details"] for r in open_incidents(name) if r["incident_type"] == "No ping response")
+        resolve_incident(name, ts, f"{old} Device is responding to ping again.")
+    elif not is_open and st["fails"] >= FAILS_BEFORE_INCIDENT:
+        text = f"No reply to {st['fails']} checks in a row, since {st['down_since']}."
+        create_incident(name, ip, ts, text if st.get("seen") else f"Already down when monitoring started. {text}")
+    st["incident"] = get_open_incident(name)
 
 
 # ---------------------------------------------------------------- screen (python monitor.py, no window)
@@ -603,11 +605,9 @@ def main(max_rounds=None):
                 st["status"], st["time"] = result, ts
 
                 log_change(name, ip, before, result, ts)
-                before_rules = st.pop("retry", before)
                 try:
-                    st["incident"] = apply_incident_rules(name, ip, before_rules, result, ts)
+                    apply_incident_rules(st, name, ip, result, ts)
                 except OSError:                     # not even the journal could be written: try again next round
-                    st["retry"] = before_rules
                     warn("Could not record an incident. It will be tried again. Check the free disk space.")
             if datetime.now().strftime("%Y%m%d%H") != hour:
                 hour = datetime.now().strftime("%Y%m%d%H")
