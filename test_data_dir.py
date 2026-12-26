@@ -1,0 +1,181 @@
+"""python test_data_dir.py  - runtime data lives in the private data folder (Phase 1, bug 1).
+Uses a made-up 4.2.0 installation in a temporary folder. It never changes permissions: the icacls commands are
+only recorded here. The real permissions must be checked on a real installation (docs/EXPLAIN.md, manual tests)."""
+import testenv                                                      # first: keeps the tests away from real data
+import hashlib, importlib, os, re, shutil, tempfile, unittest
+from unittest import mock
+
+import monitor, web
+from single_instance import AlreadyRunning, SingleInstance
+
+try:
+    import data_dir
+except ImportError:                                                 # version 4.2.0
+    data_dir = None
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OLD_SECRETS = ("secret.key", "web_key.pem", "web_cert.pem")
+OLD_DATA = ("users.json", "settings.json", "mailbox_password.json", "devices.csv", "incident_reports.csv",
+            "incident_archive.csv", "admin_actions.log", "scan_consent.txt", "monitor_log.txt", "monitor_log.csv",
+            "rules.csv", "device_types.csv", r"journal\events.jsonl", r"logs\monitor_log_2026-01-01.txt",
+            r"mailbox\1.eml", r"scans\baseline_cam_quick.json", r"backups\rules\rules_1.csv")
+
+
+def tree(folder):
+    """{relative path: content}"""
+    out = {}
+    for base, _, names in os.walk(folder):
+        for n in names:
+            with open(os.path.join(base, n), "rb") as f:
+                out[os.path.relpath(os.path.join(base, n), folder)] = f.read()
+    return out
+
+
+class Paths(unittest.TestCase):
+    def test_every_runtime_path_is_in_the_data_folder(self):
+        """Looks at every path constant of every module, so a new file cannot be forgotten."""
+        wrong = []
+        for name in ("monitor", "settings", "web", "mail_web", "local_mail", "rules", "explain", "devices_io", "discovery",
+                     "scanner", "scanflow", "scan_incidents", "service"):
+            for key, value in vars(importlib.import_module(name)).items():
+                if (key.isupper() and isinstance(value, str) and os.path.isabs(value) and key not in ("BASE_DIR", "BUNDLE_DIR")
+                        and value.lower().startswith(HERE.lower())):
+                    wrong.append(f"{name}.{key}")
+        self.assertEqual(wrong, [])
+
+    def test_setup_does_not_open_the_data_folder_to_users(self):
+        with open(os.path.join(HERE, "installer.iss"), encoding="utf-8") as f:
+            iss = f.read()
+        self.assertTrue("--prepare-data" in iss, "the setup does not prepare the data folder")
+        self.assertFalse("""App + '\\*" /reset /T""" in iss, "would make data readable again on every upgrade")
+        self.assertFalse('Source: "rules.csv"' in iss or 'Source: "device_types.csv"' in iss, "belongs in data")
+
+
+class Migration(unittest.TestCase):
+    def setUp(self):
+        self.assertIsNotNone(data_dir, "there is no protected data folder")
+        self.program = tempfile.mkdtemp(prefix="netmon_test_")
+        self.addCleanup(shutil.rmtree, self.program, True)
+        self.data = os.path.join(self.program, "data")
+        for rel in OLD_SECRETS + OLD_DATA + ("NetworkMonitor.exe", "unins000.exe", r"docs\USER_GUIDE.txt"):
+            self.write(rel, "old " + rel)
+        self.before = tree(self.program)
+        self.icacls = []
+        for name, fake in (("_icacls", lambda *a: self.icacls.append(a) or True), ("is_private", lambda p: bool(self.icacls))):
+            p = mock.patch.object(data_dir, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self, rel, text):
+        path = os.path.join(self.program, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def prepare(self):
+        return data_dir.prepare(self.program, self.data, installed=True)
+
+    def test_everything_moves_except_the_program_and_the_old_keys(self):
+        self.prepare()
+        after = tree(self.program)
+        self.assertEqual({r for r in after if not r.startswith("data\\")},
+                         {"NetworkMonitor.exe", "unins000.exe", r"docs\USER_GUIDE.txt"})
+        for rel in OLD_DATA:
+            self.assertEqual(after["data\\" + rel], self.before[rel])
+        for rel in OLD_SECRETS:
+            self.assertNotIn("data\\" + rel, after)
+        self.assertFalse(os.path.exists(os.path.join(self.program, "mailbox")))
+
+    def test_a_cookie_key_that_may_have_been_read_is_not_used_again(self):
+        self.prepare()
+        with mock.patch.object(web, "KEY_FILE", os.path.join(self.data, "secret.key")):
+            key = web._secret()
+            self.assertEqual(web._secret(), key)                   # saved and used again on the next start
+        self.assertEqual(len(key), 32)
+        self.assertNotEqual(key, self.before["secret.key"])
+
+    def test_folder_is_private_before_anything_is_copied(self):
+        real, seen = shutil.copy2, []
+        with mock.patch.object(shutil, "copy2", lambda *a: seen.append(len(self.icacls)) or real(*a)):
+            self.prepare()
+        self.assertTrue(seen and seen[0] > 0)
+        text = " ".join(" ".join(c) for c in self.icacls)
+        self.assertIn("/inheritance:r", text)
+        self.assertNotIn("S-1-5-32-545", text)                      # Users
+
+    def test_failed_copy_changes_nothing_and_can_be_repeated(self):
+        real, count = shutil.copy2, []
+
+        def full_disk(*a):
+            count.append(1)
+            if len(count) == 6:
+                raise OSError(28, "No space left on device")
+            return real(*a)
+        with mock.patch.object(shutil, "copy2", full_disk), self.assertRaises(OSError):
+            self.prepare()
+        self.assertEqual({k: v for k, v in tree(self.program).items() if not k.endswith("networkmonitor.lock")}, self.before)
+        self.prepare()
+        self.assertEqual(tree(self.data)["users.json"], self.before["users.json"])
+
+    def test_damaged_copy_is_noticed(self):
+        def bad(src, dst):
+            with open(dst, "wb") as f:
+                f.write(b"")
+        with mock.patch.object(shutil, "copy2", bad), self.assertRaises(OSError):
+            self.prepare()
+        self.assertTrue(os.path.exists(os.path.join(self.program, "users.json")))
+
+    def test_newer_data_is_never_overwritten(self):
+        self.prepare()
+        self.write("devices.csv", "from a 4.2.0 that was installed again")
+        report = self.prepare()
+        after = tree(self.program)
+        self.assertEqual(after[r"data\devices.csv"], self.before["devices.csv"])
+        self.assertEqual(len(report["kept_separately"]), 1)
+        self.assertIn(b"from a 4.2.0 that was installed again", after.values())
+        self.assertNotIn("devices.csv", after)
+
+    def test_refused_while_the_old_version_runs(self):
+        lock = SingleInstance(self.program).acquire()
+        self.addCleanup(lock._fh.close)
+        self.assertRaises(AlreadyRunning, self.prepare)
+        self.assertTrue(os.path.exists(os.path.join(self.program, "users.json")))
+
+    def test_second_start_has_nothing_to_do(self):
+        self.assertEqual(self.prepare()["files"], len(OLD_DATA))
+        before = tree(self.program)
+        self.assertIsNone(self.prepare())
+        self.assertEqual(tree(self.program), before)
+
+    def test_file_that_cannot_be_deleted_is_reported(self):
+        real = os.remove
+
+        def locked(path):
+            if path.endswith("users.json") and "data" not in path[len(self.program):]:
+                raise PermissionError(13, "in use")
+            return real(path)
+        with mock.patch.object(os, "remove", locked):
+            self.assertEqual(self.prepare()["still_readable"], ["users.json"])
+
+    def test_running_from_source_keeps_the_shipped_rules(self):
+        data_dir.prepare(self.program, self.data, installed=False)
+        self.assertTrue(os.path.exists(os.path.join(self.program, "rules.csv")))
+        self.assertEqual(self.icacls, [])
+
+
+class Private(unittest.TestCase):
+    def test_reading_the_permissions(self):
+        self.assertIsNotNone(data_dir, "there is no protected data folder")
+        good = "D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
+        self.assertTrue(data_dir._only_admins(good))
+        for bad in (good + "(A;OICI;0x1200a9;;;BU)", "D:AI(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)", "D:P", "", "D:NO_ACCESS_CONTROL",
+                    good + "(A;OICI;0x1200a9;;;S-1-5-21-1-2-3-1001)"):
+            self.assertFalse(data_dir._only_admins(bad), bad)
+
+    def test_a_normal_folder_is_not_private(self):
+        self.assertIsNotNone(data_dir, "there is no protected data folder")
+        self.assertFalse(data_dir.is_private(testenv.TMP))          # reads the real permissions, changes nothing
+
+
+if __name__ == "__main__":
+    unittest.main()

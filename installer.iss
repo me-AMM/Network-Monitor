@@ -11,11 +11,13 @@
 ; official source (winget, which runs the Nmap and Npcap installers from nmap.org). Scanning needs nmap; the
 ; uptime pings and the mailbox do not.
 ;
-; FILE PROTECTION (always on): after installing, only Administrators (and SYSTEM) can change, add or delete
-; anything in the program folder: the program, the settings, the devices, the incident files, the journal, the
-; mailbox, the certificate and the password files. Everyone can read and run them (Windows needs that to start
-; the program at all). The app itself can still write there because it always runs as Administrator. This works for any install folder, not only Program Files. The files keep their
-; normal formats (no encryption). See ProtectFolder below.
+; FILE PROTECTION (always on), for any install folder, not only Program Files:
+;   {app}        the program. Everyone can read and run it (Windows needs that to start it at all); only
+;                Administrators and SYSTEM can change it. See ProtectFolder below.
+;   {app}\data   everything the program writes: settings, devices, incidents, journal, mailbox, keys and password
+;                files. Only Administrators and SYSTEM can open it. NetworkMonitor.exe --prepare-data makes it and
+;                moves the files of older versions into it (data_dir.py, tested by test_data_dir.py).
+; The files keep their normal formats (no encryption).
 
 #define AppName "Network Monitor"
 #define AppVersion "4.2.0"
@@ -52,9 +54,7 @@ Name: "firewall"; Description: "Open the web page (1717) and mailbox page (1725)
 [Files]
 ; The whole application is this one file (Python and the packages are inside it).
 Source: "{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
-; Editable data files. onlyifdoesntexist keeps the edited copies on an upgrade.
-Source: "rules.csv"; DestDir: "{app}"; Flags: onlyifdoesntexist
-Source: "device_types.csv"; DestDir: "{app}"; Flags: onlyifdoesntexist
+; rules.csv and device_types.csv are inside NetworkMonitor.exe, which puts an editable copy in {app}\data.
 Source: "docs\USER_GUIDE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
@@ -114,25 +114,54 @@ begin
     Log(Format('Failed (exit code %d): %s %s', [ResultCode, FileName, Params]));
 end;
 
-{ Only Administrators and SYSTEM may change anything in the program folder.
+{ Only Administrators and SYSTEM may change anything in the program folder. (The data folder is stricter, see
+  PrepareData. It is skipped here: resetting it, even for a moment, would let every user read it.)
   1. Administrators own every file and folder, so nobody else can change the permissions back.
   2. The folder stops inheriting permissions from its parent (C:\ gives every signed-in user "Modify" on new
      folders) and gets only: Administrators full, SYSTEM full, and Users read + run.
      Users MUST keep read + run: Windows starts every program from a normal (not elevated) process first, even
      for an administrator (the desktop shortcut, Explorer, the Start menu). Without it Windows cannot even read
      NetworkMonitor.exe and says "Windows cannot access the specified device, path, or file".
-  3. Every file and subfolder, now and later (files the app makes at run time), inherits exactly that.
+  3. Every other file and subfolder inherits exactly that.
   Uses SIDs instead of group names, so it also works on Windows in other languages. }
 function ProtectFolder: Boolean;
 var
   Icacls, App, Grants: String;
+  Item: TFindRec;
 begin
   Icacls := ExpandConstant('{sys}\icacls.exe');
   App := ExpandConstant('{app}');
   Grants := '*S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX';
   Result := RunHidden(Icacls, '"' + App + '" /setowner *S-1-5-32-544 /T /C /Q') and
-            RunHidden(Icacls, '"' + App + '" /inheritance:r /grant:r ' + Grants + ' /C /Q') and
-            RunHidden(Icacls, '"' + App + '\*" /reset /T /C /Q');
+            RunHidden(Icacls, '"' + App + '" /inheritance:r /grant:r ' + Grants + ' /C /Q');
+  if FindFirst(App + '\*', Item) then
+  try
+    repeat
+      if (Item.Name <> '.') and (Item.Name <> '..') and (CompareText(Item.Name, 'data') <> 0) then
+        Result := RunHidden(Icacls, '"' + App + '\' + Item.Name + '" /reset /T /C /Q') and Result;
+    until not FindNext(Item);
+  finally
+    FindClose(Item);
+  end;
+end;
+
+{ Makes the private data folder and moves the files of version 4.2.0 and older into it. The program does the work
+  (data_dir.py) and writes one message: what to do next, or what went wrong. }
+procedure PrepareData;
+var
+  ResultFile: String;
+  Text: AnsiString;
+  Ok: Boolean;
+begin
+  ResultFile := ExpandConstant('{tmp}\prepare_data.txt');
+  Ok := RunHidden(ExpandConstant('{app}\{#ExeName}'), '--prepare-data "' + ResultFile + '"');
+  if not LoadStringFromFile(ResultFile, Text) then
+    Text := '';
+  if Ok and (Text <> '') then
+    SuppressibleMsgBox(String(Text), mbInformation, MB_OK, IDOK)
+  else if not Ok then
+    SuppressibleMsgBox('WARNING: the private data folder is not ready. ' + String(Text) + #13#10#13#10 +
+                       'Start Network Monitor to try again.', mbError, MB_OK, IDOK);
 end;
 
 { Starts the app hidden in the tray at logon, as Administrator without a prompt. Windows blocks programs that
@@ -162,7 +191,8 @@ begin
              'its files.' + #13#10#13#10 + 'Fix it from a Command Prompt opened as Administrator:' + #13#10 +
              '  icacls "' + ExpandConstant('{app}') + '" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" ' +
              '"*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"' + #13#10 +
-             '  icacls "' + ExpandConstant('{app}') + '\*" /reset /T', mbError, MB_OK);
+             'Do not run icacls /reset on the data folder: that would let every user read it.', mbError, MB_OK);
+    PrepareData;
     if WizardIsTaskSelected('startup') and not RegisterLogonTask then
       MsgBox('Network Monitor could not be set to start at logon. Create a scheduled task "At log on, Run with ' +
              'highest privileges" for ' + ExpandConstant('{app}\{#ExeName}') + ' --tray yourself.', mbInformation, MB_OK);

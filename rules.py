@@ -10,7 +10,7 @@ from datetime import datetime
 import monitor
 
 RULES_FILE = monitor.data_file("rules.csv")             # next to app.py, or next to NetworkMonitor.exe
-BACKUP_DIR = os.path.join(monitor.BASE_DIR, "backups", "rules")
+BACKUP_DIR = os.path.join(monitor.DATA_DIR, "backups", "rules")
 KEEP_BACKUPS = 20
 COLUMNS = ["port", "service", "title", "meaning", "risk", "opens_incident", "action"]
 RISKS = ["High", "Medium", "Low", "Unverified"]

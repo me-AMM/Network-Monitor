@@ -5,7 +5,7 @@ import json, os, queue, shutil, smtplib, subprocess, sys, tempfile, threading, t
 import monitor, settings, mailer, shared, scanflow, scan_incidents, discovery
 
 tmp = tempfile.mkdtemp()
-monitor.BASE_DIR = tmp
+monitor.DATA_DIR = tmp
 monitor.INCIDENT_FILE = os.path.join(tmp, "incident_reports.csv")
 monitor.ARCHIVE_FILE = os.path.join(tmp, "incident_archive.csv")
 monitor.LOG_FILE = os.path.join(tmp, "monitor_log.txt")

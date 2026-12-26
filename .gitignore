@@ -8,6 +8,7 @@ settings.json
 .env
 
 # --- Runtime data (contains your real network info) ---
+/data/
 devices.csv
 incident_reports.csv
 incident_archive.csv

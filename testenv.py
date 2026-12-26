@@ -23,12 +23,10 @@ def use_temp_files():
 
 
 def clean():
-    """Empties the temporary folder and forgets the incident list kept in memory."""
+    """Empties the temporary folder (except the rules tables) and forgets the incident list kept in memory."""
     import monitor
-    for name in os.listdir(TMP):
+    for name in set(os.listdir(TMP)) - {"rules.csv", "device_types.csv"}:
         path = os.path.join(TMP, name)
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
     monitor._cache.update(rows=None, stamp=None, path=None)
-    if "base" in monitor._cache:
-        monitor._cache["base"] = None
     monitor.ALERTS.clear()

@@ -19,7 +19,7 @@ import argparse, os, platform, queue, signal, sys, time
 if platform.system() != "Windows":
     sys.exit("Network Monitor runs on Windows only.")
 
-import events, local_mail, mailer, monitor, scanner, settings, shared      # noqa: E402
+import data_dir, events, local_mail, mailer, monitor, scanner, settings, shared      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
 
 
@@ -40,6 +40,7 @@ def parse_args():
     p.add_argument("--show-fingerprint", action="store_true", help="print the HTTPS certificate fingerprint, then exit")
     p.add_argument("--new-certificate", action="store_true", help="make a new HTTPS certificate, then exit")
     p.add_argument("--check-build", metavar="FILE", help=argparse.SUPPRESS)   # used by build.bat only
+    p.add_argument("--prepare-data", metavar="FILE", help=argparse.SUPPRESS)  # used by the setup only
     return p.parse_args()
 
 
@@ -81,17 +82,20 @@ def take_lock():
     global _instance_lock
     if _instance_lock is None:
         try:
-            _instance_lock = SingleInstance(monitor.BASE_DIR).acquire()
+            _instance_lock = SingleInstance(monitor.DATA_DIR).acquire()
         except AlreadyRunning:
             return False
     return True
 
 
 def already_running_message(headless):
-    text = "Network Monitor is already running.\nOpen it from the tray icon next to the clock."
     if headless:
         say("Network Monitor is already running for this folder. Stop that copy first.")
-        return
+    else:
+        show_message("Network Monitor is already running.\nOpen it from the tray icon next to the clock.")
+
+
+def show_message(text):
     try:
         import tkinter as tk
         from tkinter import messagebox
@@ -101,6 +105,26 @@ def already_running_message(headless):
         root.destroy()
     except Exception:
         say(text)
+
+
+def prepare_for_setup(out_file):
+    """The setup runs this as Administrator after copying the program. Writes the result for its message."""
+    try:
+        moved = data_dir.prepare()
+        if not data_dir.is_private(data_dir.DATA_DIR):
+            code, text = 1, f"{data_dir.DATA_DIR} could not be protected. Other Windows users may be able to read it."
+        elif moved and moved["still_readable"]:
+            code, text = 1, ("These old files could not be deleted, so other Windows users can still read them: "
+                             + ", ".join(moved["still_readable"]))
+        else:
+            code, text = 0, data_dir.ADVICE if moved else ""
+    except AlreadyRunning:
+        code, text = 1, "Network Monitor is still running. Quit it (tray icon > Quit) and run the setup again."
+    except OSError as e:
+        code, text = 1, f"The data could not be moved to the private folder, so nothing was changed. {e}"
+    with open(out_file, "w", encoding="ascii", errors="replace") as f:
+        f.write(text)
+    return code
 
 
 def set_password(who):
@@ -122,7 +146,7 @@ def set_password(who):
     else:
         page.save_user(who, pw, who)
     if take_lock():                     # only when the app is not running: the journal has one writer
-        events.init(monitor.BASE_DIR, monitor.get_all_incidents)
+        events.init(monitor.DATA_DIR, monitor.get_all_incidents)
         events.audit("PASSWORD_CHANGED", f"cli:{getpass.getuser()}", "command line", target=who)
     if who == "mailbox":
         say("The mailbox password was saved. Other devices sign in to the mailbox page with it (port "
@@ -130,6 +154,19 @@ def set_password(who):
     else:
         say(f"The {who} password was saved. Sign in on the web page with the user name {who}.")
     return 0
+
+
+def report_data_folder(svc):
+    """Tells the user, once, that the files of an older version were moved. Warns when the folder is not private."""
+    moved = data_dir.news()
+    if moved:
+        events.audit("DATA_MOVED_TO_PRIVATE_FOLDER", "engine", "engine", **moved)
+        svc.events.put(("alert", data_dir.ADVICE))
+        if moved["still_readable"]:
+            svc.events.put(("alert", "Delete these old files yourself, other Windows users can read them: "
+                                     + ", ".join(moved["still_readable"])))
+    if data_dir.INSTALLED and not data_dir.is_private(data_dir.DATA_DIR):
+        svc.events.put(("alert", f"{data_dir.DATA_DIR} could not be protected. Other Windows users may be able to read it."))
 
 
 def run_headless(svc, allow_scans):
@@ -209,7 +246,7 @@ def run_headless(svc, allow_scans):
             say("  Admin sign-in:  NOT possible on the web page: its one-time code needs the local mailbox.")
             say("                  Switch on local_mailbox in settings.json, or admin_login_code off.")
     say(f"  nmap: {yes(scanner.find_nmap())}   full scan rights (Administrator): {yes(scanner.is_admin())}")
-    say(f"  Files are saved in {monitor.BASE_DIR}")
+    say(f"  Files are saved in {monitor.DATA_DIR}")
     if events.JOURNAL is not None:
         say(f"  Tamper-evident log: {events.head()}  (checked at start and every hour)")
     say("  Press Ctrl+C to stop.")
@@ -235,6 +272,17 @@ def main():
     args = parse_args()
     if args.check_build:
         return check_build(args.check_build)
+    if args.prepare_data:
+        return prepare_for_setup(args.prepare_data)
+    try:                                    # before anything reads or writes a file
+        data_dir.prepare()
+    except AlreadyRunning:
+        already_running_message(args.headless)
+        return 3
+    except OSError as e:
+        text = f"Network Monitor could not prepare its data folder, so it did not start. No data was lost.\n\n{e}"
+        say(text) if args.headless else show_message(text)
+        return 5
     cfg = settings.load()
     if args.set_password:
         return set_password(args.set_password)
@@ -257,7 +305,7 @@ def main():
     if not take_lock():                     # one running copy per folder (security task NM-SEC-01)
         already_running_message(headless)
         return 3
-    integrity_problems = events.init(monitor.BASE_DIR, monitor.get_all_incidents)   # NM-SEC-04, after the lock
+    integrity_problems = events.init(monitor.DATA_DIR, monitor.get_all_incidents)   # NM-SEC-04, after the lock
     if integrity_problems:
         say(f"The tamper-evident log had a problem and a new one was started: {integrity_problems[0]}")
         monitor.create_incident("Network Monitor", "127.0.0.1", monitor.now(),
@@ -274,6 +322,7 @@ def main():
             say("For the window install customtkinter: run build.bat.")
             headless = True
     svc = service.Service(cfg)
+    report_data_folder(svc)
     if headless:
         return run_headless(svc, args.allow_scans)
     try:                          # its own taskbar button and icon, not grouped under Python

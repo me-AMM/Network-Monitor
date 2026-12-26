@@ -31,7 +31,7 @@ except Exception as _err:           # ... and without the mailbox page
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
 INTEGRITY_EVERY = 3600          # seconds between automatic checks of the tamper-evident log
 INTEGRITY_TYPE = "Log integrity problem"
-CONSENT_FILE = os.path.join(monitor.BASE_DIR, "scan_consent.txt")
+CONSENT_FILE = os.path.join(monitor.DATA_DIR, "scan_consent.txt")
 CONSENT_TEXT = ("Only scan devices and networks you own or have written permission to test.\n\n"
                 f"Once you agree, the app also runs a quick scan of each device every {scheduler.QUICK_EVERY // 60} minutes.")
 

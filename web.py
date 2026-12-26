@@ -23,13 +23,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import csv_safe, dashboard, events, https_server, local_mail, monitor, page_style, rules, scanflow, settings, shared, tls_cert
 
 BASE_PORT = 1717
-CERT_FILE = os.path.join(monitor.BASE_DIR, "web_cert.pem")       # self-signed HTTPS certificate (made on first start)
-CERT_KEY_FILE = os.path.join(monitor.BASE_DIR, "web_key.pem")    # its private key: never share or upload it
+CERT_FILE = os.path.join(monitor.DATA_DIR, "web_cert.pem")       # self-signed HTTPS certificate (made on first start)
+CERT_KEY_FILE = os.path.join(monitor.DATA_DIR, "web_key.pem")    # its private key: never share or upload it
 ADMIN_IDLE = 15 * 60                                             # an admin session ends after 15 min without a click
 LOOPBACK = ("127.0.0.1", "::1")
-USERS_FILE = os.path.join(monitor.BASE_DIR, "users.json")
-KEY_FILE = os.path.join(monitor.BASE_DIR, "secret.key")
-ACTION_LOG = os.path.join(monitor.BASE_DIR, "admin_actions.log")
+USERS_FILE = os.path.join(monitor.DATA_DIR, "users.json")
+KEY_FILE = os.path.join(monitor.DATA_DIR, "secret.key")
+ACTION_LOG = os.path.join(monitor.DATA_DIR, "admin_actions.log")
 MIN_PASSWORD = 8
 FAILS = {}                                           # ip -> [failed attempts, locked until]
 _users_lock = threading.Lock()

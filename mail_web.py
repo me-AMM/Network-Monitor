@@ -26,9 +26,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import events, https_server, local_mail, monitor, page_style, settings
 
 DEFAULT_PORT = 1725
-PASSWORD_FILE = os.path.join(monitor.BASE_DIR, "mailbox_password.json")
-CERT_FILE = os.path.join(monitor.BASE_DIR, "web_cert.pem")           # the website's certificate (see web.py)
-CERT_KEY_FILE = os.path.join(monitor.BASE_DIR, "web_key.pem")
+PASSWORD_FILE = os.path.join(monitor.DATA_DIR, "mailbox_password.json")
+CERT_FILE = os.path.join(monitor.DATA_DIR, "web_cert.pem")           # the website's certificate (see web.py)
+CERT_KEY_FILE = os.path.join(monitor.DATA_DIR, "web_key.pem")
 MIN_PASSWORD = 8
 IDLE = 30 * 60                     # a session ends after this many seconds without a click
 LOCK_AFTER, LOCK_SECONDS = 5, 300

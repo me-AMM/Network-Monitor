@@ -7,7 +7,7 @@ import json, os
 
 import device_ids, monitor, scanner, rules, explain, scan_incidents, shared
 
-SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
+SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
 
 

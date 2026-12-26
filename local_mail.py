@@ -44,7 +44,7 @@ logging.getLogger("mail.log").setLevel(logging.ERROR)
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 2525
-MAILBOX_DIR = os.path.join(monitor.BASE_DIR, "mailbox")
+MAILBOX_DIR = os.path.join(monitor.DATA_DIR, "mailbox")
 ALERTS_TO = "alerts@networkmonitor.local"
 SENDER = "Network Monitor <monitor@networkmonitor.local>"
 USER = "networkmonitor"

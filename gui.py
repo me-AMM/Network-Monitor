@@ -683,12 +683,6 @@ class RestoreDialog(Dialog):
             self.error.configure(text="There are no saved copies yet. A copy is made the first time you upload rules.", text_color=MUTED)
         primary(self.bar, "Restore selected", 150, self.restore, state="normal" if self.backups else "disabled").pack(side="right")
         secondary(self.bar, "Cancel", 100, self.destroy).pack(side="right", padx=(0, 10))
-        secondary(self.bar, "Open backups folder", 170, self.open_folder).pack(side="left")
-
-    def open_folder(self):
-        os.makedirs(rules.BACKUP_DIR, exist_ok=True)
-        if not open_path(rules.BACKUP_DIR):
-            self.error.configure(text=f"The backups are in {rules.BACKUP_DIR}")
 
     def restore(self):
         sel = self.tree.selection()
@@ -723,7 +717,6 @@ class MailboxDialog(Dialog):
         self.test_btn.pack(side="left")
         if not local_mail.running():
             self.test_btn.configure(state="disabled")
-        secondary(self.bar, "Open mailbox folder", 170, self.open_folder).pack(side="left", padx=(10, 0))
         self.newest = None
         self.fill()
         self.after(3000, self._watch)
@@ -777,11 +770,6 @@ class MailboxDialog(Dialog):
     def apply_theme(self):
         theme_text(self.text)
         self._show()
-
-    def open_folder(self):
-        os.makedirs(local_mail.MAILBOX_DIR, exist_ok=True)
-        if not open_path(local_mail.MAILBOX_DIR):
-            self.error.configure(text=f"The messages are in {local_mail.MAILBOX_DIR}", text_color=MUTED)
 
     def test(self):
         self.test_btn.configure(state="disabled")
@@ -1354,7 +1342,7 @@ class App(ctk.CTk):
         self.status_line = ctk.CTkLabel(foot, text="Starting", font=font(12), text_color=MUTED, anchor="w",
                                         justify="left", wraplength=640)     # long messages wrap, never run into the right side
         self.status_line.grid(row=0, column=0, sticky="w")
-        self.web_label = ctk.CTkLabel(foot, text=f"Saved in {monitor.BASE_DIR}", font=font(12), text_color=MUTED, anchor="e",
+        self.web_label = ctk.CTkLabel(foot, text=f"Saved in {monitor.DATA_DIR}", font=font(12), text_color=MUTED, anchor="e",
                                       justify="right", wraplength=520)
         self.web_label.grid(row=0, column=1, sticky="e")
 
@@ -1562,7 +1550,7 @@ class App(ctk.CTk):
         if events.JOURNAL is not None:
             state = "not checked yet" if st["ok"] is None else ("OK" if st["ok"] else "PROBLEM")
             lines.append(f"Log integrity: {state} ({events.head()})")
-        lines.append(f"Saved in {monitor.BASE_DIR}")
+        lines.append(f"Saved in {monitor.DATA_DIR}")
         self.web_label.configure(text="\n".join(lines))
 
     def _visible(self):
@@ -1677,11 +1665,11 @@ class App(ctk.CTk):
             ("Upload device list (CSV)...", self.upload_devices),
             ("Empty device list...", self.empty_devices),
             None,
-            ("Open device backups folder", self.open_device_backups),
+            ("Restore a saved device list...", self.restore_devices),
         ])
 
-    def upload_devices(self):
-        path = filedialog.askopenfilename(parent=self, title="Upload device list (CSV file)",
+    def upload_devices(self, folder=None):
+        path = filedialog.askopenfilename(parent=self, title="Upload device list (CSV file)", initialdir=folder,
                                           filetypes=[("CSV file", "*.csv"), ("All files", "*.*")])
         if not path:
             return
@@ -1720,10 +1708,11 @@ class App(ctk.CTk):
             return
         messagebox.showinfo("Device list emptied", f"The previous list was saved in:\n{saved}", parent=self)
 
-    def open_device_backups(self):
+    def restore_devices(self):
+        """Picks one of the saved lists. There is no "open folder" button on purpose: Explorer runs as the normal user
+        and would offer to give that user permanent access to the private data folder."""
         os.makedirs(devices_io.BACKUP_DIR, exist_ok=True)
-        if not open_path(devices_io.BACKUP_DIR):
-            self._alert(f"The device backups are in {devices_io.BACKUP_DIR}", 10, error=False)
+        self.upload_devices(folder=devices_io.BACKUP_DIR)
 
     def open_settings(self):
         SettingsDialog(self, self)
@@ -1826,7 +1815,6 @@ class App(ctk.CTk):
             None,
             ("Upload rules...", self.upload_rules),
             ("Restore previous rules...", self.restore_rules),
-            ("Open backups folder", self.open_backups),
         ])
 
     def upload_rules(self):
@@ -1876,11 +1864,6 @@ class App(ctk.CTk):
         messagebox.showinfo("Rules restored", f"The rules saved at {backup['when']} are back.\n"
                             f"{result['total']} known risky services and ports are covered now.\n\n"
                             f"The rules you had before were saved in:\n{result['backup_dir']}", parent=self)
-
-    def open_backups(self):
-        os.makedirs(rules.BACKUP_DIR, exist_ok=True)
-        if not open_path(rules.BACKUP_DIR):
-            self._alert(f"The backups are in {rules.BACKUP_DIR}", 10, error=False)
 
     # ---- export
     def export_csv(self):

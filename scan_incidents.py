@@ -18,7 +18,7 @@ import device_ids, monitor, parser
 PREFIXES = monitor.SCAN_PREFIXES
 CHANGE_PREFIXES = ("New open port", "Software changed", "Device changed")
 QUICK, DEEP = "Quick", "Deep"
-SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
+SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 _PORT_KEY = re.compile(r"\(port (\d+)\)$")
 
 

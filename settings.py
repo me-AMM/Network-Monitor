@@ -7,7 +7,7 @@ import json, os, threading
 
 import monitor
 
-SETTINGS_FILE = os.path.join(monitor.BASE_DIR, "settings.json")
+SETTINGS_FILE = os.path.join(monitor.DATA_DIR, "settings.json")
 LOCK = threading.Lock()
 
 DEFAULTS = {

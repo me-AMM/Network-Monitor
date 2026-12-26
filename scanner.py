@@ -9,7 +9,7 @@ import glob, ipaddress, json, os, shutil, subprocess, sys, threading, time
 
 import monitor, parser
 
-SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
+SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 NMAP_PATHS = [r"C:\Program Files (x86)\Nmap\nmap.exe", r"C:\Program Files\Nmap\nmap.exe"]
 
 QUICK, DEEP = "Quick", "Deep"

@@ -28,3 +28,6 @@ class SingleInstance:
             raise AlreadyRunning(self.path)
         self._fh = fh  # keep the handle open for the whole life of the process
         return self
+
+    def release(self):
+        self._fh.close()

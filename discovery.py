@@ -3,7 +3,7 @@ import ipaddress, os, re, socket, subprocess, time
 
 import monitor, parser, scanner, explain, shared
 
-SCAN_DIR = os.path.join(monitor.BASE_DIR, "scans")
+SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 ARP_RE = re.compile(r"(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}(?:[-:][0-9a-fA-F]{2}){5})\s+(\w+)")
 
 

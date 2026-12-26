@@ -1,20 +1,18 @@
 import csv, glob, json, os, re, shutil, subprocess, sys, threading, time
 from datetime import datetime, timedelta
 
-import csv_safe, events            # spreadsheet-safe cells (NM-SEC-03) and the tamper-evident log (NM-SEC-04)
+import csv_safe, data_dir, events  # spreadsheet-safe cells (NM-SEC-03) and the tamper-evident log (NM-SEC-04)
 
-if getattr(sys, "frozen", False):                  # running as the packaged .exe
-    BASE_DIR = os.path.dirname(sys.executable)     # keep devices.csv and the logs next to the .exe
-else:
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = data_dir.PROGRAM_DIR                              # the program: everyone may read it
+DATA_DIR = data_dir.DATA_DIR                                 # everything it writes: private, see data_dir.py
 BUNDLE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)              # files packed inside the .exe (read-only)
 
 
 def data_file(name):
-    """A file the user may change (rules.csv, device_types.csv): kept next to the program.
-    The .exe copies its built-in version there the first time."""
-    path = os.path.join(BASE_DIR, name)
-    if not os.path.exists(path) and BUNDLE_DIR != BASE_DIR:
+    """A file the user may change (rules.csv, device_types.csv): kept in the data folder.
+    The program copies its built-in version there the first time."""
+    path = os.path.join(DATA_DIR, name)
+    if not os.path.exists(path):
         try:
             shutil.copyfile(os.path.join(BUNDLE_DIR, name), path)
         except OSError:
@@ -28,12 +26,12 @@ def resource(name):
     return path if os.path.exists(path) else os.path.join(BUNDLE_DIR, name)
 
 
-CSV_FILE = os.path.join(BASE_DIR, "devices.csv")            # first line must be: device_name,ip_address
-LOG_FILE = os.path.join(BASE_DIR, "monitor_log.txt")        # easy to read, today only
-CSV_LOG = os.path.join(BASE_DIR, "monitor_log.csv")         # device_name,ip_address,result,timestamp,event
-LOG_DIR = os.path.join(BASE_DIR, "logs")                    # older days: logs/monitor_log_YYYY-MM-DD.txt/.csv
-INCIDENT_FILE = os.path.join(BASE_DIR, "incident_reports.csv")
-ARCHIVE_FILE = os.path.join(BASE_DIR, "incident_archive.csv")   # resolved incidents older than ARCHIVE_AFTER_DAYS
+CSV_FILE = os.path.join(DATA_DIR, "devices.csv")            # first line must be: device_name,ip_address
+LOG_FILE = os.path.join(DATA_DIR, "monitor_log.txt")        # easy to read, today only
+CSV_LOG = os.path.join(DATA_DIR, "monitor_log.csv")         # device_name,ip_address,result,timestamp,event
+LOG_DIR = os.path.join(DATA_DIR, "logs")                    # older days: logs/monitor_log_YYYY-MM-DD.txt/.csv
+INCIDENT_FILE = os.path.join(DATA_DIR, "incident_reports.csv")
+ARCHIVE_FILE = os.path.join(DATA_DIR, "incident_archive.csv")   # resolved incidents older than ARCHIVE_AFTER_DAYS
 INTERVAL = 30                                               # seconds between checks
 LOG_KEEP_DAYS = 14                                          # rotated status logs are kept this many days
 ARCHIVE_AFTER_DAYS = 90                                     # resolved incidents move to the archive after this
