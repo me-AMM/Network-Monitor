@@ -73,7 +73,6 @@ If even the journal cannot be written (disk full), nothing is recorded yet, and 
 - When Windows Credential Manager cannot be used, the journal key is a file (`journal\journal.key`). An upgrade moves that key but does not replace it, because a new key could not check the old entries.
 - A device behind a firewall that hides all its ports counts as "no open ports": the scan can only see what this PC can reach.
 - If the same field of the same incident is edited in Excel while our own change to it is waiting, ours wins.
-- Without the `rules.csv` table a scan finds no risky services. This is older than Phase 1 and is planned for Phase 2.
 
 ### Check by hand on a real installation
 
@@ -103,3 +102,97 @@ We do not switch the check off. It compares the journal with the CSV plus our ow
 
 **5. Why not use the MAC address as the device ID?**
 We often do not know it: it is only visible on the same network, not through a router. It can also be copied, and phones change theirs. So we use it as evidence for a move, and an admin confirms it.
+
+## Phase 2: real detection
+
+### 1. Two rule files (`rules.py`)
+
+**The problem.** Built-in rules and the user's changes were in one file. An upgrade had to either overwrite the changes or leave the old rules forever.
+
+**The fix.** `rules.csv` belongs to the program. `data\my_rules.csv` holds only the user's rules, and wins for the same port. When an old 4.2.0 table is found, we compare it with the table 4.2.0 shipped (`rules_v420.csv`) and keep only the rows that differ. A rule the user had deleted becomes a rule that opens no incident.
+
+If the rules cannot be read, a scan says "not judged" and changes no incident. Before, it found nothing and closed everything.
+
+### 2. Every rule port is scanned (`scanner.py`, `scan_incidents.py`)
+
+**The problem.** The scans looked at nmap's most common ports. Of the 85 rules that open incidents, the quick scan covered 31 and the deep scan 52.
+
+**The fix.** We give nmap an exact list: every port with a rule plus the common ones (302 for a quick scan, 1,058 for a deep scan).
+
+**Old baselines.** A baseline is the saved normal state. It cannot say whether port 8123 is new if it never looked there. So a port that is scanned for the first time joins the baseline quietly. A risky service on it still opens an incident.
+
+### 3. The service decides, then the port (`matching.py`)
+
+| What nmap tells us | How sure | Example |
+|---|---|---|
+| It recognised the service (`method="probed"`) | Confirmed | Telnet on port 8023 is flagged |
+| It names a product, but is not certain | Likely | A Telnet server with a login prompt |
+| Only a name from its port table | Not confirmed | Port 23 is open but says nothing |
+
+A name from the port table is a guess from the number, so we never use it as evidence. nmap's port table has no product names, so a product name means that something answered.
+
+A risky port that says nothing still opens an incident, marked "not confirmed": silence could hide a real risk. When another service is recognised there, the port's rule does not apply.
+
+nmap does not recognise the same service in every scan. We remember a recognised service for 24 hours, as long as the port stays open. Otherwise incidents would open and close all day.
+
+### 4. The UDP scan (`scanner.py`, `parser.py`, `scheduler.py`)
+
+UDP has no greeting. A closed port usually sends back "nothing here", but an open one may stay silent, and so does a firewall. nmap calls that `open|filtered`. We call it unknown: it opens nothing and closes nothing.
+
+The scan has two steps: a quick look, then a closer look at only the ports that answered. On our test PC a closer look at every port took 32 seconds instead of 2.
+
+It covers the 24 rules that say `udp` or `tcp+udp`: 7, 9, 13, 17, 19, 37, 53, 69, 88, 111, 123, 161, 389, 427, 464, 623, 1194, 1900, 2049, 3283, 5060, 6881, 11211 and 17500. All other rules are for TCP.
+
+### 5. Three failed pings (`monitor.py`)
+
+One lost ping is normal, for example on Wi-Fi. An incident opens after three in a row, about a minute after the first. A device that never answered since the start gets the same incident, labelled "Already down when monitoring started".
+
+### 6. References (`references.py`)
+
+Every ATT&CK and CVE number was read at the official source on 26 December 2026. Rules without a clearly fitting page have none, for example Radmin, rlogin and the industrial protocols. A CVE is shown only when nmap was certain about the product and the version is in the affected range.
+
+### Scan times
+
+Measured on 127.0.0.1 only, one run after the other, so **not** a promise for real devices:
+
+| Scan | 4.2.0 | Now |
+|---|---|---|
+| Quick (2 runs each) | 11.5 s | 11.5 s |
+| Deep (1 run each) | 48.9 s | 48.7 s |
+| UDP | did not exist | 1.6 s |
+
+This PC answers at once on every port. A device behind a firewall stays silent, and there every extra port costs time. Measure your own devices with `python benchmark.py compare`.
+
+### Known limits
+
+- The real cost on a network is not measured yet, and neither are misses and false alarms. That is Phase 3.
+- A UDP service that stays silent is never found. When SNMP is fixed with a firewall that drops packets, its incident stays open, because silence is not proof.
+- If a harmless service is replaced by a silent risky one on the same port, the old name is used for up to 24 hours.
+- A web page on a port such as 9200 opens a "Normally Elasticsearch, not confirmed" incident even if it is something else.
+- A version number is not proof of a weakness: Linux distributions often repair a program without changing it.
+- An incident keeps the text it had when it opened, also when a later scan is more certain.
+- Scanning can disturb old industrial equipment (Modbus, Siemens S7). Do not add such devices without permission from whoever runs them.
+
+### Check by hand
+
+1. Upgrade the real installation, then look at *Scan results*: Quick, Deep and UDP each show a result, and each finding has the three lines.
+2. If you had changed rules: *Rules* must still show them, and `data\my_rules.csv` must hold only those.
+3. Unplug a device you own: no incident after the first missed check, one after about a minute, closed when it is back.
+4. Run `python benchmark.py compare` against devices you own and write the times down.
+
+### Five questions an examiner may ask
+
+**1. Why not simply trust the name nmap prints?**
+For a port that says nothing, nmap prints the usual name for that number. Port 23 is printed as "telnet" even when a web page runs there. We look at how nmap learned the name.
+
+**2. Why open an incident that is "not confirmed"?**
+Missing a real Telnet server is worse than checking a port once. We say honestly that we are not sure, so the reader can judge.
+
+**3. You scan more ports. Why is there no flood of "new port" incidents after the upgrade?**
+"New" means: closed before, open now. For a port nobody looked at before, we cannot say that. It joins the baseline the first time, and only a change after that is new.
+
+**4. Why does a silent UDP port not count as open, when nmap says `open|filtered`?**
+That means "open or blocked, I cannot tell". Counting it as open would raise false alarms on every device with a firewall. We list those ports as unknown instead of hiding them.
+
+**5. How do you know your CVE references are right?**
+Each was read in the CVE Program's own record, and the tests check versions just inside and just outside each range. We still write "possible", because a version number cannot show whether the repair was added separately.

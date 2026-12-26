@@ -1,3 +1,17 @@
+NETWORK MONITOR - PHASE 2 REAL DETECTION (not released yet)
+
+- Scans look at every port that has a rule. The quick scan of 4.2.0 covered 31 of the 85 rules that open incidents and
+  the deep scan 52. Old baselines learn the added ports quietly.
+- New: a UDP scan once a day per device (SNMP, TFTP, IPMI, NTP and others). A silent port is unknown, not open.
+- Rules follow the service that answered, not only the port: Telnet on 8023 is found, a web page on 23 is not Telnet.
+- Every finding says why it matters, how to fix it and how sure the app is. ATT&CK and CVE references are shown only
+  where an official page was read and fits.
+- A ping incident opens after 3 failed checks in a row instead of 1. Devices already down at the start are reported once.
+- Built-in rules and your own rules are separate files (my_rules.csv), so upgrades bring better rules.
+- Fixed: a missing rules table closed all risky-service incidents.
+- After upgrading, new incidents may appear (ports that were never scanned before) and some may close (another
+  service was recognised there).
+
 NETWORK MONITOR - PHASE 1 BUG FIXES (not released yet)
 
 - Security: every Windows user of the PC could read the settings, password files, keys and mailbox, and could

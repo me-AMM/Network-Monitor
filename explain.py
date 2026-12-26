@@ -57,15 +57,18 @@ def summary(scan, findings):
     risky = [f for f in findings if f["risk"] == "High"]
     medium = [f for f in findings if f["risk"] == "Medium"]
     unknown = [f for f in findings if not f["known"]]
+    weak = sum(any(r["id"].startswith("CVE") for r in f.get("references", ())) for f in findings)
     if not findings:
         text += " No open ports were found."
     elif risky:
-        names = ", ".join(f["title"] for f in risky[:3]) + (" and more" if len(risky) > 3 else "")
+        names = "; ".join(f["title"] for f in risky[:3]) + (" and more" if len(risky) > 3 else "")
         text += f" {len(risky)} risky service{'s are' if len(risky) != 1 else ' is'} open: {names}."
     elif medium:
         text += f" {len(medium)} service{'s need' if len(medium) != 1 else ' needs'} a closer look."
-    else:
+    elif not weak:
         text += " No risky services were found."
+    if weak:
+        text += f" {weak} service{'s have' if weak != 1 else ' has'} a version with a possible known weakness."
     if unknown:
         text += f" {len(unknown)} service{'s were' if len(unknown) != 1 else ' was'} not recognised and should be checked."
     return text

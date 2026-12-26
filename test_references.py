@@ -2,7 +2,7 @@
 import testenv                                                      # first: keeps the tests away from real data
 import re, unittest
 
-import references, rules
+import explain, references, rules
 
 testenv.use_temp_files()
 
@@ -30,6 +30,9 @@ class Attack(unittest.TestCase):
     def test_no_reference_is_better_than_a_wrong_one(self):
         self.assertEqual(judge(4899, "radmin")["references"], [])
         self.assertEqual(judge(12345, "")["references"], [])
+
+    def test_an_unconfirmed_service_gets_none(self):
+        self.assertEqual(judge(23, "telnet", method="table")["references"], [])
 
     def test_a_web_page_on_23_gets_no_telnet_reference(self):
         self.assertEqual(judge(23, "http", "nginx")["references"], [])
@@ -59,6 +62,12 @@ class Cve(unittest.TestCase):
     def test_the_text_does_not_claim_more_than_a_version_can_show(self):
         text = judge(22, "ssh", "OpenSSH", "8.9p1")["references"][0]["text"]
         self.assertIn("may already be repaired", text)
+
+    def test_the_summary_mentions_it_even_when_the_risk_is_low(self):
+        f = judge(80, "http", "Apache httpd", "2.4.49")
+        text = explain.summary({"status": "ok", "ports": []}, [f])
+        self.assertIn("1 service has a version with a possible known weakness", text)
+        self.assertNotIn("No risky services", text)
 
     def test_every_entry_is_complete(self):
         for c in references.CVES:

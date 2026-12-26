@@ -2,17 +2,18 @@
 
 # Network Monitor
 
-A Windows network monitoring tool that pings your devices, scans them with **Nmap**, and opens an incident when something goes offline or looks risky. It checks open ports against a rules list of about 196 known risky services (informed by MITRE ATT&CK and CVE data), explains findings in plain English, and alerts the admin by email, tray notification, GUI, or web dashboard.
+A Windows network monitoring tool that pings your devices, scans them with **Nmap**, and opens an incident when something goes offline or looks risky. It checks open ports against a list of 196 rules, 85 of which open an incident, explains findings in plain English, and alerts the admin by email, tray notification, GUI, or web dashboard.
 
 > **Authorized use only.** Scan only devices and networks you own or have written permission to test. The app asks for explicit scan consent on first run and does not scan until you give it.
 
 ## Features
 
-- **Uptime monitoring:** pings every device every 30 s; one incident opens when a device goes down and closes when it returns.
-- **Quick and Deep scans:** quick scan (top 200 ports) runs automatically with staggered slots per device; deep scan (top 1,000 ports + OS detection) on demand.
+- **Uptime monitoring:** pings every device every 30 s; one incident opens after three failed checks in a row and closes when the device returns.
+- **Quick, Deep and UDP scans:** the quick scan (every port with a rule + the 200 most common) runs every 30 minutes with staggered slots per device; the deep scan (every port with a rule + the 1,000 most common + OS detection) on demand; the UDP scan once a day.
+- **Service matching:** rules follow the service that answered, on any port. Every finding says why it matters, how to fix it and how sure the app is (Confirmed, Likely, Not confirmed).
 - **Baselines:** each device keeps a normal state per scan type and reports *new open port*, *software changed*, and *device changed (MAC)*.
 - **Device list upload:** in the desktop window, *Devices > Upload device list (CSV)* replaces the whole list with a checked `device_name,ip_address` file, and *Empty device list* clears it. Both ask first, keep a backup (newest 20) and are written to the audit journal.
-- **Risk rules:** editable `rules.csv` (port, service, meaning, risk, action) with validated upload, automatic backups, and restore.
+- **Risk rules:** built-in rules plus your own in `data\my_rules.csv` (port, service, meaning, risk, action), kept apart so upgrades never touch yours, with validated upload, automatic backups, and restore.
 - **Moved-device detection:** finds a known MAC at a new IP and asks the admin to confirm (never changes the address automatically).
 - **Alerts:** email (SMTP, grouped to avoid floods), tray icon states, desktop popups.
 - **Built-in mail server and local mailbox:** starts with the app on `127.0.0.1:2525` and keeps every alert email (as `.eml` files in `data\mailbox\`); no mail account needed. Only the app can deliver to it (SMTP AUTH with a secret made at every start), it never relays, and other PCs cannot connect to it.

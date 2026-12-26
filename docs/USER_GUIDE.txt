@@ -96,13 +96,16 @@ FIRST RUN
   python app.py --show-fingerprint). Continue only if they match.
 
 WHAT THE APP DOES BY ITSELF
-- Pings every device every 30 seconds. When a device that answered stops answering, one incident opens.
-  It closes when the device answers again.
+- Pings every device every 30 seconds. After 3 checks in a row without an answer (about a minute), one incident
+  opens. It closes when the device answers again. A device that was already down when monitoring started is reported
+  too, once, and its incident says "Already down when monitoring started".
 - Quick scan: every device gets a quick scan when it is added, and then every 30 minutes. Each device has
   its own time slot, so with 30 devices about one device is scanned per minute, not all at once.
-  A quick scan looks at the 200 most common ports and takes from a few seconds up to about a minute per device.
-- Deep scan: only when you ask for it (see the Deep scan button). It looks at the 1,000 most common ports and
-  the operating system, and takes a few minutes per device.
+  A quick scan looks at every port in the rules list and the 200 most common ports.
+- UDP scan: once a day per device, for services that use UDP (SNMP, TFTP, IPMI, NTP and others). UDP ports often do
+  not answer at all. Then nobody can know whether they are open or blocked, so the app calls them unknown.
+- Deep scan: only when you ask for it (see the Deep scan button). It looks at every port in the rules list, the
+  1,000 most common ports and the operating system, and takes a few minutes per device.
 - Pause stops the pings and the automatic quick scans until you press Resume.
 
 RUNNING IN THE BACKGROUND (TRAY)
@@ -216,24 +219,29 @@ THE MAIN WINDOW
                  DEVICES_UPLOAD_REJECTED, DEVICES_EMPTIED). Only in the desktop window, not the web page.
 - Deep scan      all devices, the ticked devices, or the one device you clicked.
 - Scan results   plain-English explanation per device, top findings first ("Show all findings" for the rest).
-                 A Deep scan result replaces the Quick one on screen; the switch shows the other one.
+                 Each finding says why it matters, how to fix it and how sure the app is: Confirmed (the service
+                 was recognised), Likely (nmap was not certain) or Not confirmed (only the port is known).
+                 A Deep scan result replaces the Quick one on screen; the switch shows the others.
                  "Accept as normal" saves that scan as the device's normal state (its baseline).
 - Mailbox        the alert emails kept by the built-in mail server (see LOCAL MAILBOX above).
 - Rules          upload or restore the risky ports list (see RULES below).
 - Export CSV     saves all incidents, including archived ones, as a spreadsheet file.
 
 INCIDENTS FROM SCANS
-- Risky service open: a port from the rules list that is marked "opens_incident = yes" is open.
+- Risky service open: a service from the rules list that is marked "opens_incident = yes" was found, on any port. When
+  the service cannot be recognised, the port number decides and the text says "not confirmed".
 - New open port / Software changed / Device changed (MAC): something differs from the device's normal state.
-- Each device keeps two normal states (baselines): one from its first Quick scan and one from its first Deep
-  scan. A scan is only compared with the baseline of the same type, so a Quick scan never reports a port as
+- Each device keeps a normal state (baseline) per scan type: Quick, Deep and UDP. Ports that a new version or a new
+  rule adds to the scan join it quietly the first time; a risky service there still opens an incident.
+  A scan is only compared with the baseline of the same type, so a Quick scan never reports a port as
   new just because it looks at fewer ports than a Deep scan.
 - A Quick scan closes only incidents a Quick scan found, and only for ports it looks at. It never closes
-  anything a Deep scan found. A Deep scan can close any incident. "Accept as normal" also closes them.
+  anything a Deep scan found. A Deep scan can close any incident except UDP ones, which only a UDP scan closes. A UDP
+  port that stops answering is unknown, not closed, so its incident stays open. "Accept as normal" also closes them.
 - A scan that was cut short, or a device that did not answer, never closes an incident.
 - If you type a new IP address for a device, it starts with a new normal state, because it may be another
   device. After a confirmed move (next chapter) it keeps the old one.
-- The "Found by" column says whether ping, a Quick scan or a Deep scan found the problem.
+- The "Found by" column says whether ping, a Quick, Deep or UDP scan found the problem.
 
 A DEVICE THAT MOVED TO A NEW ADDRESS
 - When a device whose network card (MAC address) is known stops answering, the app looks once on its
@@ -244,18 +252,22 @@ A DEVICE THAT MOVED TO A NEW ADDRESS
 - This only works for devices on this PC's own network: MAC addresses are not visible through a router.
 
 RULES (known risky services and ports covered)
-- rules.csv (in the data folder) lists the known risky services and ports covered: about 196 ports.
+- The built-in rules (196) are part of the program and get better with every upgrade. Your own rules are kept apart, in
+  my_rules.csv in the data folder, and an upgrade never touches them. For the same port, your rule wins.
+  Upgrading from 4.2.0 finds the rows you changed and keeps only those.
   Columns: port, service, title, meaning, risk, opens_incident, action.
+  Optional: protocol (tcp, udp or tcp+udp), matches (see the top of matching.py), attack (ATT&CK technique IDs).
   risk is High, Medium, Low or Unverified. opens_incident is yes or no.
   A port that is not in the list is shown as "Unverified". Unknown never means safe.
 - Upload rules (Rules button): choose a CSV file with the same columns.
-  - The same port replaces the existing row. New ports are added. Other rows stay.
+  - The same port replaces your earlier rule or hides the built-in one. New ports are added. Other rows stay.
   - If any row is wrong, nothing is changed and the app shows "File requires revision" with the row and
     column of every problem.
   - After a successful upload the app shows how many rows were replaced and added, and where the backup is.
   - The new rules are used from the next scan.
-- Backups: before every upload or restore the old rules.csv is copied to
-      backups\rules\rules_YYYY-MM-DD_HHMMSS.csv
+- If the rules cannot be read, scans say so. No incident is closed until they can be read again.
+- Backups: before every upload or restore your my_rules.csv is copied to
+      backups\rules\my_rules_YYYY-MM-DD_HHMMSS.csv   (rules_... files are whole tables from 4.2.0 or older)
   The newest 20 copies are kept; older ones are deleted.
 - Restore previous rules (Rules button): choose a saved copy and press Restore selected. The current rules
   are copied to the backups folder first, so a restore can be undone the same way.
@@ -274,11 +286,12 @@ recorded and alerted, and are written to the file when Excel closes it.
 - monitor_log.txt        today's status log: only changes, plus a short summary every hour
 - monitor_log.csv        the same as a spreadsheet (event = change or hourly)
 - logs\                  older days of both logs; deleted after 14 days
-- scans\                 the latest Quick and Deep result and both baselines per device, named after the device's ID
+- scans\                 the latest result and the baseline of each scan type per device, named after the device's ID
                          (device_ids.json says which ID belongs to which device)
 - migration.json         what was moved here from version 4.2.0 or older
 - older_files\           only if two versions of a file were found during an upgrade: the second one
-- backups\rules\         saved copies of rules.csv
+- my_rules.csv           only the rules you added or changed
+- backups\rules\         saved copies of my_rules.csv
 - admin_actions.log      what web admins did (short text list; the full audit trail is in journal\)
 - journal\events.jsonl   the tamper-evident log of incidents and admin actions (do not edit it)
 - web_cert.pem, web_key.pem   the HTTPS certificate and its private key (made on first start)
@@ -290,11 +303,13 @@ recorded and alerted, and are written to the file when Excel closes it.
 - NetworkMonitor-Setup.exe  the one setup file people run to install it (made by build.bat)
 
 FILES YOU CAN EDIT
-- rules.csv          what each open port means, its risk and whether it opens an incident (or use Upload rules)
+- my_rules.csv       your own rules: what an open port means, its risk and whether it opens an incident (or use Upload rules)
 - device_types.csv   keywords that decide the device type guess
 
 TESTS AND TOOLS
 - python test_scan_states.py, test_locked_csv.py, test_device_ids.py, test_data_dir.py   the Phase 1 fixes
+- python test_rules.py, test_ports.py, test_matching.py, test_udp.py, test_ping.py, test_references.py   Phase 2
+- python benchmark.py compare   how long the new scans take on your own devices, next to 4.2.0
 - python selftest.py   checks the scan chain using the sample scans (no network needed)
 - python test_v2.py    checks the version 2 features and the dashboards (no network needed)
 - python test_extras.py  checks email alerts, the tray, settings, server mode and the Windows parts (ping, arp -a)

@@ -57,7 +57,7 @@ def for_finding(port, rule, sure):
     """[{id, text, url}] for one open port. rule = the matching rule or None, sure = see matching.py."""
     out = [{"id": t, "text": f"MITRE ATT&CK {t}, {ATTACK.get(t, 'technique')}",
             "url": f"https://attack.mitre.org/techniques/{t.replace('.', '/')}/"}
-           for t in (rule or {}).get("attack", "").upper().split(";") if t]
+           for t in (rule or {}).get("attack", "").upper().split(";") if t and sure != "Not confirmed"]
     version = version_number(port.get("version"))
     if sure == "Confirmed" and version:
         product = f"{port.get('product', '')} {port.get('extra', '')}".lower()
