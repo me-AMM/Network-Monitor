@@ -27,7 +27,7 @@ def listening(container):
         text = docker("exec", container, "sh", "-c", f"cat /proc/net/{proto} /proc/net/{proto}6 2>/dev/null; true")
         for line in text.splitlines():
             part = line.split()
-            if len(part) > 3 and part[3] == state and not part[1].startswith("0B00007F"):
+            if len(part) > 3 and part[3] == state and part[1][6:8] != "7F":
                 found.add((proto, int(part[1].split(":")[1], 16)))
     return found
 

@@ -12,7 +12,7 @@ while [ $# -gt 0 ]; do
     rsync)  mkdir -p /srv/backup; printf '[backup]\npath=/srv/backup\nread only=yes\n' > /etc/rsyncd-lab.conf
             rsync --daemon --config=/etc/rsyncd-lab.conf --port="$2"; shift 2 ;;
     snmp)   printf 'agentaddress udp:%s\nrocommunity public\n' "$2" > /etc/snmpd-lab.conf
-            snmpd -C -c /etc/snmpd-lab.conf; shift 2 ;;
+            snmpd -I -smux -C -c /etc/snmpd-lab.conf; shift 2 ;;
     tftp)   mkdir -p /srv/tftp; in.tftpd --listen --address "0.0.0.0:$2" --secure /srv/tftp; shift 2 ;;
     ssh)    mkdir -p /run/sshd; ssh-keygen -A > /dev/null; /usr/sbin/sshd -p "$2"; shift 2 ;;
     silent) socat "TCP-LISTEN:$2,fork,reuseaddr" "EXEC:sleep 60" & shift 2 ;;
