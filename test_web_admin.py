@@ -184,11 +184,17 @@ class Admin(unittest.TestCase):
         sent = []
         with mock.patch.object(mailer, "send_test", side_effect=lambda cfg: sent.append(cfg)):
             for changed in ({"smtp_host": "evil.example.net"}, {"smtp_port": "2500"}, {"smtp_security": "none"}):
-                for what in ("test", "save"):
-                    self.assertIn("type the mail password again", self.post("/admin/settings", what=what, **dict(self.MAIL, **changed)))
+                for form in ({"what": "test"}, {"what": "save", "email_enabled": "on"}):
+                    self.assertIn("type the mail password again", self.post("/admin/settings", **form, **dict(self.MAIL, **changed)))
             self.assertEqual(sent, [])
             self.assertIn("Sent to you@example.com", self.post("/admin/settings", what="test", **self.MAIL))
         self.assertEqual(settings.load()["smtp_host"], "smtp.example.com")
+
+    def test_old_mail_settings_do_not_block_the_page_while_email_is_off(self):
+        """The saved password is forgotten instead, so nobody else's server can get it later."""
+        self.post("/admin/settings", what="save", smtp_password="mail-pw-123", **self.MAIL)
+        self.assertIn("Saved.", self.post("/admin/settings", what="save", **dict(self.MAIL, smtp_user="", smtp_host="evil.example.net")))
+        self.assertEqual((settings.load()["smtp_host"], settings.load()["smtp_password"]), ("evil.example.net", ""))
 
     def test_only_listed_settings_can_change(self):
         token = engine_api.API.call({"do": "login", "args": {"user": "admin", "pw": "correct horse"}, "ip": "127.0.0.1"})["ok"]["token"]

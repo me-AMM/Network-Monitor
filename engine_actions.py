@@ -184,8 +184,8 @@ def settings_page(api, caller):
     return dict({k: cfg[k] for k in EDITABLE}, saved={k: bool(cfg[k]) for k in settings.SECRETS})
 
 
-def _new_settings(api, values, secrets):
-    """secrets = {name: text}. An empty one means: keep what is saved."""
+def _new_settings(api, values, secrets, mail=False):
+    """secrets = {name: text}. An empty one means: keep what is saved. mail = an email is sent now."""
     cfg = dict(api.svc.cfg)
     for key, value in values.items():
         if key not in EDITABLE or type(value) is not type(settings.DEFAULTS[key]):
@@ -198,7 +198,9 @@ def _new_settings(api, values, secrets):
             cfg[key] = value if key == "smtp_password" else value.strip()
     if cfg["smtp_password"] and not (secrets or {}).get("smtp_password") and any(cfg[k] != api.svc.cfg[k] for k in MAIL_SERVER):
         # otherwise somebody could enter their own mail server here and be sent the saved password
-        raise Problem("You changed the mail server or its user, so type the mail password again.")
+        if mail or cfg["email_enabled"]:
+            raise Problem("You changed the mail server or its user, so type the mail password again.")
+        cfg["smtp_password"] = ""                   # email is off: forget it, and do not hold up the other settings
     problem = settings.port_problem(cfg) or (mailer.problem_with(cfg) if cfg["email_enabled"] else None) \
         or (outside.telegram_problem(cfg) if cfg["telegram_enabled"] else None) \
         or (outside.heartbeat_problem(cfg) if cfg["heartbeat_enabled"] else None)
@@ -218,7 +220,7 @@ def save_settings(api, caller, values, secrets=None):
 
 @allow("admin")
 def test_email(api, caller, values, secrets=None):
-    cfg = _new_settings(api, values, secrets)
+    cfg = _new_settings(api, values, secrets, mail=True)
     problem = mailer.problem_with(cfg) or mailer.send_test(cfg)
     if problem:
         raise Problem(f"Not sent: {problem}")
