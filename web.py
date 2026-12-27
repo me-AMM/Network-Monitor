@@ -1,95 +1,90 @@
-"""Small web page (Flask + cheroot) that runs inside the app. Same network only, one fixed port (1717 by default).
+"""The web page (Flask + cheroot): only the pages. One fixed port (1717 by default).
 
-Admin sign-in has two steps: the password, then a one-time code that the app sends to its local mailbox
-(local_mail.py), so a stolen admin password alone is not enough.
+Everything it shows or changes goes through ask() to the engine (engine_api.py), which checks the user again for every request.
+This file knows no password, opens no data file and must not import any part of the engine: as a Windows service it runs in its own
+process, with an account that may not even read them (web_service.py).
 
-Security (version 4): HTTPS with a self-signed certificate (tls_cert.py). Admin pages and admin sign-in need HTTPS,
-except on this PC itself (localhost); over plain HTTP other PCs get the viewer pages only. Admin sessions end after
-15 minutes without a click, every session after 8 hours, and all of a user's sessions end when the password
-changes. Logins and admin actions go to the tamper-evident journal (events.py).
-
-Two roles: viewer (device up or down) and admin (edit devices, incidents, CSV export, scan details,
-confirm a device that moved to a new IP address, dashboards for the week and for each device). Scans and
-baselines stay desktop-only. The alert emails are NOT here: they have their own page and password (mail_web.py).
-"""
-import csv, hashlib, hmac, io, json, os, secrets, threading, time
+HTTPS with a self-signed certificate (tls_cert.py). Admin pages and admin sign-in need HTTPS, except on this PC itself.
+Two roles: viewer (device up or down) and admin."""
+import hmac, os, secrets, sys
 from datetime import datetime
 from functools import wraps
 from urllib.parse import urlencode
 
-from flask import Flask, Response, redirect, render_template_string, request, send_file, session
-from werkzeug.security import check_password_hash, generate_password_hash
+from flask import Flask, Response, g, redirect, render_template_string, request, send_file, session
 
-import csv_safe, dashboard, events, https_server, local_mail, monitor, page_style, rules, scanflow, settings, shared, tls_cert, store
+import dashboard, data_dir, https_server, page_style, shared, tls_cert
 
-BASE_PORT = 1717
-CERT_FILE = os.path.join(monitor.DATA_DIR, "web_cert.pem")       # self-signed HTTPS certificate (made on first start)
-CERT_KEY_FILE = os.path.join(monitor.DATA_DIR, "web_key.pem")    # its private key: never share or upload it
-ADMIN_IDLE = 15 * 60                                             # an admin session ends after 15 min without a click
+CERT_FILE = os.path.join(data_dir.WEB_DIR, "web_cert.pem")       # self-signed HTTPS certificate (made on first start)
+CERT_KEY_FILE = os.path.join(data_dir.WEB_DIR, "web_key.pem")    # its private key: never share or upload it
 LOOPBACK = ("127.0.0.1", "::1")
-KEY_FILE = os.path.join(monitor.DATA_DIR, "secret.key")
-ACTION_LOG = os.path.join(monitor.DATA_DIR, "admin_actions.log")
-MIN_PASSWORD = 8
-FAILS = {}                                           # ip -> [failed attempts, locked until]
-_users_lock = threading.Lock()
-
-
-def _secret():
-    try:
-        with open(KEY_FILE, "rb") as f:
-            return f.read()
-    except OSError:
-        key = secrets.token_bytes(32)
-        try:
-            with open(KEY_FILE, "wb") as f:
-                f.write(key)
-        except OSError:
-            pass
-        return key
-
-
-def load_users():
-    return store.db.get("users", {})
-
-
-def save_user(name, password, role):
-    with _users_lock:
-        users = load_users()
-        ver = users.get(name, {}).get("ver", 0) + 1          # a new version ends every older session of this user
-        users[name] = {"hash": generate_password_hash(password), "role": role, "ver": ver}
-        store.db.put("users", users)
-
-
-def has_admin():
-    return any(u.get("role") == "admin" for u in load_users().values())
-
-
-def log_admin(text):
-    try:
-        with open(ACTION_LOG, "a", encoding="utf-8") as f:
-            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} | {session.get('user', '?')} | {request.remote_addr} | {text}\n")
-    except OSError:
-        pass
-
+ASSETS = ("web_css", "logo", "favicon")
 
 app = Flask(__name__)
-app.secret_key = _secret()
+app.secret_key = secrets.token_bytes(32)                         # new at every start: then everybody signs in again
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=64 * 1024,
-                  PERMANENT_SESSION_LIFETIME=8 * 3600,          # SESSION_COOKIE_SECURE is set in start() when HTTPS is on
-                  LOGIN_CODE=True)          # admins need the one-time code from the local mailbox (settings: admin_login_code)
+                  PERMANENT_SESSION_LIFETIME=8 * 3600)          # SESSION_COOKIE_SECURE is set in start() when HTTPS is on
+
+
+# ---------------------------------------------------------------- the engine
+_engine = None
+
+
+def connect(engine):
+    """engine(request) -> answer. engine_api.local in the same process, or pipe.ask in the web page service."""
+    global _engine
+    _engine = engine
+
+
+class Problem(Exception):
+    """The engine said no, with a text for the user."""
+
+
+class Refused(Exception):
+    """The engine wants the user to sign in, or to be an admin."""
+
+
+def ask(what, **args):
+    answer = _engine({"do": what, "args": args, "token": session.get("token", ""), "ip": request.remote_addr,
+                      "secure": request.is_secure, "auto": request.args.get("auto") == "1"})
+    if "refused" in answer:
+        raise Refused(answer["refused"])
+    if "error" in answer:
+        raise Problem(answer["error"])
+    return answer["ok"]
+
+
+@app.errorhandler(Refused)
+def refused(e):
+    why = str(e)
+    if why == "setup":
+        return redirect("/setup")
+    if why == "admin":
+        return "Admin access only.", 403
+    if why == "https":
+        return ("Admin pages need HTTPS. Use the desktop app, or turn on HTTPS in Settings "
+                "(Settings > Web page) and open the https:// address."), 403
+    if session.pop("token", None):                       # without a token, a sign-in that waits for its code goes on
+        session.clear()
+    return redirect("/login?idle=1" if why == "idle" else "/login")
+
+
+@app.errorhandler(Problem)
+def problem(e):
+    if "user" not in g:                                  # not even the first question worked: no page without knowing the user
+        return str(e), 503
+    return page("<h2>That did not work</h2><p>{{ text }}</p>", text=str(e)), 409
+
+
+@app.errorhandler(OSError)
+def engine_off(e):
+    return ("The web page works, but the monitoring engine does not answer. It may still be starting: wait a minute and reload. "
+            "If this stays, look at the service \"Network Monitor\" in services.msc on the monitoring PC."), 503
 
 
 def secure_enough():
-    """Admin pages need HTTPS, or a request from this PC itself (it never crosses the network)."""
+    """Admin pages need HTTPS, or a request from this PC itself (it never crosses the network). The engine checks it too."""
     return request.is_secure or request.remote_addr in LOOPBACK
-
-
-def who():
-    return f"web:{session.get('user', '?')}"
-
-
-def source():
-    return f"web {request.remote_addr}"
 
 
 @app.after_request
@@ -117,45 +112,37 @@ def check_csrf():
 
 
 @app.before_request
-def check_session():
-    """Ends a session when the user's password changed, or an admin was idle for ADMIN_IDLE seconds."""
-    if request.endpoint in ("web_css", "logo", "favicon"):
+def who_is_it():
+    """g.user = {"user", "role", "has_admin", "login_code"}, from the engine."""
+    if request.endpoint in ASSETS:
         return None  # static assets must not extend an authenticated session
-    if "user" not in session:
-        return None
-    u = load_users().get(session["user"])
-    if u is None or u.get("ver", 0) != session.get("ver", 0) or u.get("role") != session.get("role"):
+    g.user = ask("hello")
+    if session.get("token") and not g.user["user"]:          # ended by the engine: too old, or the password changed
         session.clear()
         return redirect("/login")
-    if session.get("role") == "admin" and time.time() - session.get("last_action", 0) > ADMIN_IDLE:
-        events.audit("SESSION_TIMEOUT", who(), source())
-        session.clear()
-        return redirect("/login?idle=1")
-    if request.args.get("auto") != "1":                    # the 10-second auto refresh is not activity
-        session["last_action"] = time.time()
     return None
 
 
 def need(role):
+    """The friendly part of the check: the right page instead of an error. The engine decides (engine_api.allow)."""
     def deco(fn):
         @wraps(fn)
         def inner(*a, **kw):
-            if not has_admin():
-                return redirect("/setup")
-            if session.get("role") is None:
-                return redirect("/login")
-            if role == "admin" and session.get("role") != "admin":
-                return "Admin access only.", 403
+            if not g.user["has_admin"]:
+                raise Refused("setup")
+            if g.user["role"] is None:
+                raise Refused("login")
+            if role == "admin" and g.user["role"] != "admin":
+                raise Refused("admin")
             if role == "admin" and not secure_enough():
-                return ("Admin pages need HTTPS. Use the desktop app, or turn on HTTPS in Settings "
-                        "(Settings > Web page) and open the https:// address."), 403
+                raise Refused("https")
             return fn(*a, **kw)
         return inner
     return deco
 
 
 def web_asset(name):
-    return monitor.resource(os.path.join("web_assets", name))
+    return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "web_assets", name)
 
 
 def read_asset(name):
@@ -172,43 +159,11 @@ def page(body_template, tab="", refresh=False, **ctx):
     body = render_template_string(body_template, token=csrf(), **ctx)
     args = request.args.to_dict()
     args["auto"] = "1"                                      # marks the automatic refresh (not user activity)
-    return render_template_string(read_asset("layout.html"), body=body, tab=tab, refresh=refresh, user=session.get("user"),
-                                  role=session.get("role"), token=csrf(), refresh_url=request.path + "?" + urlencode(args))
+    return render_template_string(read_asset("layout.html"), body=body, tab=tab, refresh=refresh, user=g.user["user"],
+                                  role=g.user["role"], token=csrf(), refresh_url=request.path + "?" + urlencode(args))
 
 
 LABELS = {"reachable": "Reachable", "no_response": "No response", "not_checked": "Not yet checked"}
-
-
-def snapshot():
-    with shared.LOCK:
-        devices = list(shared.STATE["devices"])
-        snaps = dict(shared.STATE["snaps"])
-        reports = list(shared.STATE["reports"])
-        scans = {n: dict(e or {}) for n, e in shared.STATE["scans"].items()}
-        busy = dict(shared.STATE["busy"])
-    open_inc = {}
-    for r in reports:
-        if r["status"] == "Open":
-            open_inc.setdefault(r["device_name"], r)
-    rows = []
-    for name, ip in devices:
-        s = snaps.get(name, {})
-        sc = scanflow.shown(scans.get(name))
-        if busy.get(name):
-            scan = f"Scanning ({busy[name]})"
-        elif sc:
-            scan = f"{sc['scan_type']}, {shared.age_text(sc['scan']['scanned_at'])}"
-        else:
-            scan = ""
-        rows.append({"name": name, "ip": ip, "status": s.get("status", "not_checked"), "time": s.get("time", "never"),
-                     "type": sc["device_type"] if sc else "", "risk": scanflow.device_risk(scans.get(name)), "scan": scan,
-                     "incident": open_inc.get(name)})
-    return rows, reports, scans
-
-
-def pending_moves():
-    with shared.LOCK:
-        return [dict(m, name=n) for n, m in sorted(shared.STATE["moves"].items())]
 
 
 # ---------------------------------------------------------------- the program logo (no login needed)
@@ -229,71 +184,50 @@ def logo():
 # ---------------------------------------------------------------- login
 @app.route("/setup", methods=["GET", "POST"])
 def setup():
-    if has_admin():
+    if g.user["has_admin"]:
         return redirect("/login")
-    if request.remote_addr not in ("127.0.0.1", "::1"):
+    if request.remote_addr not in LOOPBACK:
         return page("<p>The admin password has not been set yet. Open this page <b>on the monitoring PC itself</b> "
                     "({{ url }}) to set it, or type <b>python app.py --set-password admin</b> "
                     "in the program's folder.</p>", url=shared.web_url("localhost"))
     error = ""
     if request.method == "POST":
-        pw, pw2 = request.form.get("pw", ""), request.form.get("pw2", "")
-        if len(pw) < MIN_PASSWORD:
-            error = f"Use at least {MIN_PASSWORD} characters."
-        elif pw != pw2:
-            error = "The two passwords do not match."
-        else:
-            save_user("admin", pw, "admin")
-            events.audit("USER_ADDED", "web:setup", source(), target="admin", role="admin")
+        pw = request.form.get("pw", "")
+        try:
+            if pw != request.form.get("pw2", ""):
+                raise Problem("The two passwords do not match.")
+            ask("setup", pw=pw)
             return redirect("/login")
+        except Problem as e:
+            error = str(e)
     return page("""<div class="card"><h2>Set the admin password</h2><p class="mu">First run. Choose a password for the user <b>admin</b>.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label>Password</label><input type="password" name="pw" autofocus>
 <label>Repeat password</label><input type="password" name="pw2"><p class="err">{{ error }}</p><button class="pri">Save</button></form></div>""", error=error)
 
 
+def signed_in(token):
+    """A new session, so nothing from before carries over."""
+    session.clear()
+    session.permanent = True
+    session.update(token=token, csrf=secrets.token_hex(16))
+    return redirect("/")
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if not has_admin():
+    if not g.user["has_admin"]:
         return redirect("/setup")
-    error, ip = "", request.remote_addr
+    error = ""
     if request.method == "POST":
-        fails = FAILS.get(ip, [0, 0])
-        if fails[1] > time.time():
-            error = "Too many attempts. Try again in a few minutes."
-        else:
-            name, pw = request.form.get("user", "").strip(), request.form.get("pw", "")
-            u = load_users().get(name)
-            # a password typed into the user name box must never reach the log
-            logged_name = name if u else "unknown user"
-            if u and check_password_hash(u["hash"], pw):
-                FAILS.pop(ip, None)
-                if u["role"] == "admin" and not secure_enough():
-                    events.audit("LOGIN_REFUSED", f"web:{name}", source(), result="refused",
-                                 reason="admin sign-in over plain HTTP")
-                    error = ("Admin sign-in needs HTTPS. Use the desktop app, or turn on HTTPS in Settings. "
-                             "If you typed the admin password on this page, change it.")
-                elif u["role"] == "admin" and app.config["LOGIN_CODE"]:
-                    cid, problem = send_login_code(name, u, ip)
-                    if cid:
-                        session.clear()
-                        session.update(code=cid, csrf=secrets.token_hex(16))
-                        events.audit("LOGIN_CODE_SENT", f"web:{name}", source(), to="local mailbox")
-                        return redirect("/login/code")
-                    events.audit("LOGIN_REFUSED", f"web:{name}", source(), result="refused",
-                                 reason=f"sign-in code not sent: {problem}")
-                    error = (f"Admin sign-in needs a one-time code, but it could not be sent: {problem}. "
-                             "Use the desktop app, or switch on the local mailbox (Settings > Local mailbox).")
-                else:
-                    return finish_login(name, u, "none")
-            else:
-                fails[0] += 1
-                locked = fails[0] >= 5
-                if locked:
-                    fails = [0, time.time() + 300]
-                FAILS[ip] = fails
-                events.audit("LOGIN_LOCKED" if locked else "LOGIN_FAILED", f"web:{logged_name}", source(),
-                             result="fail")
-                error = "Wrong user name or password."
+        try:
+            answer = ask("login", user=request.form.get("user", "").strip(), pw=request.form.get("pw", ""))
+            if "token" in answer:
+                return signed_in(answer["token"])
+            session.clear()
+            session.update(step=answer, csrf=secrets.token_hex(16))
+            return redirect("/login/code")
+        except Problem as e:
+            error = str(e)
     return page("""<div class="card"><h2>Log in</h2><form method="post"><input type="hidden" name="csrf" value="{{ token }}">
 <label>User name</label><input name="user" autofocus><label>Password</label><input type="password" name="pw">
 <p class="err">{{ error }}</p><button class="pri">Log in</button></form>
@@ -303,7 +237,7 @@ that is sent to the local mailbox.{% endif %}</p>
 {% else %}<p class="err" style="font-size:13px"><b>Viewer sign-in only.</b> This page is not encrypted, so admin sign-in
 is turned off here. Admins: use the desktop app or the https:// address.</p>{% endif %}</div>""",
                 error=error or LOGIN_NOTES.get(request.args.get("idle") and "idle" or request.args.get("code"), ""),
-                secure=secure_enough(), code=app.config["LOGIN_CODE"])
+                secure=secure_enough(), code=g.user["login_code"])
 
 
 LOGIN_NOTES = {"idle": "You were signed out after 15 minutes without activity.",
@@ -312,138 +246,50 @@ LOGIN_NOTES = {"idle": "You were signed out after 15 minutes without activity.",
                "changed": "The password changed while you were signing in. Sign in again."}
 
 
-def finish_login(name, u, second_factor):
-    """The user is who they say: start the session (a new one, so nothing from before carries over)."""
-    session.clear()
-    session.permanent = True
-    session.update(user=name, role=u["role"], ver=u.get("ver", 0), last_action=time.time(), csrf=secrets.token_hex(16))
-    if u["role"] == "admin":
-        log_admin("logged in")
-    events.audit("LOGIN_SUCCESS", f"web:{name}", source(), role=u["role"], https=bool(request.is_secure),
-                 second_factor=second_factor)
-    return redirect("/")
-
-
-# ---------------------------------------------------------------- the one-time sign-in code for admins
-CODE_SECONDS = 5 * 60          # a code works this long, once
-CODE_GAP = 30                  # at most one new code per user every 30 seconds (nobody can flood the mailbox)
-CODE_TRIES = 5                 # wrong codes for one code before it is thrown away
-CODES = {}                     # challenge id -> {user, ver, hash, ip, expires, tries}: only a hash of the code
-LAST_SENT = {}                 # user -> time of the newest code
-_codes_lock = threading.Lock()
-
-
-def _code_hash(code):
-    return hmac.new(app.secret_key, code.encode(), hashlib.sha256).hexdigest()
-
-
-def send_login_code(name, u, ip):
-    """Makes a new 6-digit code for this admin, valid for this address only, and sends it to the local mailbox.
-    Every older code of this user stops working. Returns (challenge id, None) or (None, problem as text)."""
-    if not local_mail.running():
-        return None, local_mail.STATE["error"] or "the local mailbox is not running"
-    now = time.time()
-    with _codes_lock:
-        if now - LAST_SENT.get(name, 0) < CODE_GAP:
-            return None, f"a code was sent less than {CODE_GAP} seconds ago, wait a moment"
-        for old in [k for k, c in CODES.items() if c["user"] == name or c["expires"] < now]:
-            CODES.pop(old)
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        cid = secrets.token_urlsafe(16)
-        CODES[cid] = {"user": name, "ver": u.get("ver", 0), "hash": _code_hash(code), "ip": ip,
-                      "expires": now + CODE_SECONDS, "tries": 0}
-        LAST_SENT[name] = now
-    problem = local_mail.deliver(
-        "[Network Monitor] Sign-in code for the web page",
-        f"Sign-in code: {code}\n\n"
-        f"Someone typed the right password for \"{name}\" on the Network Monitor web page, from {ip}, at {monitor.now()}.\n"
-        f"The code works once, for {CODE_SECONDS // 60} minutes, and only in that browser.\n\n"
-        f"If this was not you, someone knows the {name} password: change it now (web page > Passwords, or "
-        f"python app.py --set-password {name}).\n")
-    if problem:
-        with _codes_lock:
-            CODES.pop(cid, None)
-        return None, problem
-    return cid, None
-
-
-def _where_to_read():
+def _where_to_read(port):
     """Where the admin finds the code: the desktop app, and the mailbox page on the same address."""
     host = request.host
     host = host[:host.index("]") + 1] if host.startswith("[") else host.split(":")[0]
-    try:
-        import mail_web
-        port = mail_web.STATE["port"]
-    except Exception:
-        port = None
     where = "the Mailbox window of the desktop app"
     return where + (f", or the mailbox page https://{host}:{port} (mailbox password)" if port else "")
 
 
 @app.route("/login/code", methods=["GET", "POST"])
 def login_code():
-    cid, ip, error = session.get("code"), request.remote_addr, ""
-    with _codes_lock:
-        c = CODES.get(cid) if cid else None
-    if c is None:
-        session.pop("code", None)
-        return redirect("/login?code=expired" if cid else "/login")
-    if c["ip"] != ip or c["expires"] < time.time() or not secure_enough():
-        with _codes_lock:
-            CODES.pop(cid, None)
-        session.pop("code", None)
-        events.audit("LOGIN_CODE_EXPIRED", f"web:{c['user']}", source(), result="fail")
-        return redirect("/login?code=expired")
+    step, error = session.get("step"), ""
+    if not step:
+        return redirect("/login")
     if request.method == "POST":
-        fails = FAILS.get(ip, [0, 0])
-        if fails[1] > time.time():
-            error = "Too many attempts. Try again in a few minutes."
-        else:
-            typed = "".join(request.form.get("code", "").split())
-            if hmac.compare_digest(_code_hash(typed), c["hash"]):
-                with _codes_lock:
-                    CODES.pop(cid, None)
-                FAILS.pop(ip, None)
-                u = load_users().get(c["user"])
-                if u is None or u.get("ver", 0) != c["ver"] or u.get("role") != "admin":
-                    session.pop("code", None)
-                    return redirect("/login?code=changed")
-                return finish_login(c["user"], u, "one-time code from the local mailbox")
-            with _codes_lock:
-                c["tries"] += 1
-                fails[0] += 1                              # wrong codes count with wrong passwords (one lockout)
-                locked = fails[0] >= 5 or c["tries"] >= CODE_TRIES
-                if locked:
-                    fails = [0, time.time() + 300]
-                    CODES.pop(cid, None)
-                FAILS[ip] = fails
-            events.audit("LOGIN_CODE_LOCKED" if locked else "LOGIN_CODE_FAILED", f"web:{c['user']}", source(),
-                         result="fail")
-            if locked:
-                session.pop("code", None)
-                return redirect("/login?code=locked")
-            error = "Wrong code."
+        try:
+            answer = ask("login_code_step", cid=step["code"], code=request.form.get("code", ""))
+            if "token" in answer:
+                return signed_in(answer["token"])
+            if "over" in answer:
+                session.pop("step")
+                return redirect("/login?code=" + answer["over"])
+            error = answer["again"]
+        except Problem as e:
+            error = str(e)
     return page("""<div class="card"><h2>Enter the sign-in code</h2><p class="mu">The password was right. A 6-digit code was
 sent to the local mailbox: read it in {{ where }}. It works once, for {{ minutes }} minutes.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label>Sign-in code</label>
 <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" autofocus>
 <p class="err">{{ error }}</p><button class="pri">Sign in</button></form>
 <form method="post" action="/login/cancel" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ token }}">
-<button>Cancel</button></form></div>""", error=error, where=_where_to_read(), minutes=CODE_SECONDS // 60)
+<button>Cancel</button></form></div>""", error=error, where=_where_to_read(step.get("mailbox_port")), minutes=step["minutes"])
 
 
 @app.route("/login/cancel", methods=["POST"])
 def login_cancel():
-    cid = session.pop("code", None)
-    with _codes_lock:
-        CODES.pop(cid, None)
+    step = session.pop("step", None)
+    if step:
+        ask("login_cancel", cid=step["code"])
     return redirect("/login")
 
 
 @app.route("/logout", methods=["POST"])
 def logout():
-    if session.get("user"):
-        events.audit("LOGOUT", who(), source())
+    ask("logout")
     session.clear()
     return redirect("/")
 
@@ -451,7 +297,7 @@ def logout():
 # ---------------------------------------------------------------- pages
 @app.route("/")
 def landing():
-    if not session.get("user"):
+    if not g.user["user"]:
         return page(read_asset("landing.html"), tab="landing")
     return home()
 
@@ -469,9 +315,9 @@ def about():
 @app.route("/devices")
 @need("viewer")
 def home():
-    rows, _, _ = snapshot()
+    seen = ask("overview")
+    rows, moves = seen["rows"], seen["moves"]
     counts = {k: sum(1 for r in rows if r["status"] == k) for k in LABELS}
-    moves = pending_moves() if session.get("role") == "admin" else []
     return page("""{% for m in moves %}<div class="card wide"><b>{{ m.name }}</b> stopped answering at {{ m.old_ip }}, but the same
 network card (MAC {{ m.mac }}) now answers at <b>{{ m.new_ip }}</b>. Use the new address? Only say yes if you expected this:
 a MAC address can be copied.<form method="post" action="/admin/move" style="margin-top:10px">
@@ -483,28 +329,22 @@ a MAC address can be copied.<form method="post" action="/admin/move" style="marg
 {% for r in rows %}<tr><td>{% if role=='admin' %}<a class="dev" href="/admin/device/{{ r.name|urlencode }}"><b>{{ r.name }}</b></a>{% else %}<b>{{ r.name }}</b>{% endif %}</td>{% if role=='admin' %}<td>{{ r.ip }}</td>{% endif %}
 <td><span class="pill {{ r.status }}">{{ labels[r.status] }}</span></td><td>{{ r.time }}</td>
 {% if role=='admin' %}<td>{{ r.type or '-' }}</td><td class="{{ r.risk }}">{{ r.risk or '-' }}</td><td>{{ r.scan or '-' }}</td>
-<td>{{ ('Since ' ~ r.incident.detected_at) if r.incident else '-' }}</td>{% endif %}</tr>
+<td>{{ ('Since ' ~ r.since) if r.since else '-' }}</td>{% endif %}</tr>
 {% else %}<tr><td colspan="8" class="mu">No devices yet.</td></tr>{% endfor %}</table></div>""",
-                tab="home", refresh=True, rows=rows, c=counts, labels=LABELS, role=session["role"], moves=moves)
+                tab="home", refresh=True, rows=rows, c=counts, labels=LABELS, role="admin" if g.user["role"] == "admin" and secure_enough() else "viewer", moves=moves)
 
 
 @app.route("/admin/move", methods=["POST"])
 @need("admin")
 def move():
-    name, new_ip, yes = request.form.get("name", ""), request.form.get("new_ip", ""), request.form.get("answer") == "yes"
-    with shared.LOCK:
-        pending = shared.STATE["moves"].get(name)
-    if pending and pending["new_ip"] == new_ip:
-        shared.WEB_COMMANDS.put(("move", name, new_ip, yes, session.get("user", "?")))
-        log_admin(f"{'confirmed' if yes else 'refused'} that {name} moved from {pending['old_ip']} to {new_ip}")
+    ask("answer_move", name=request.form.get("name", ""), new_ip=request.form.get("new_ip", ""), yes=request.form.get("answer") == "yes")
     return redirect("/")
 
 
 @app.route("/admin/devices", methods=["GET", "POST"])
 @need("admin")
 def devices():
-    rows, _, _ = snapshot()
-    text, msg, err = "\n".join(f"{r['name']},{r['ip']}" for r in rows), "", ""
+    text, msg, err = "\n".join(f"{r['name']},{r['ip']}" for r in ask("overview")["rows"]), "", ""
     if request.method == "POST":
         text = request.form.get("devices", "")
         pairs = []
@@ -512,11 +352,10 @@ def devices():
             if line.strip():
                 parts = [p.strip() for p in line.split(",")]
                 pairs.append((parts[0], parts[1] if len(parts) > 1 else ""))
-        clean, err = shared.validate_devices(pairs)
-        if clean:
-            shared.WEB_COMMANDS.put(("devices", clean, session.get("user", "?")))
-            log_admin(f"saved {len(clean)} devices")
-            msg = f"Saved {len(clean)} devices. The monitor applies them within a second."
+        try:
+            msg = f"Saved {ask('save_devices', devices=pairs)} devices. They are being checked now."
+        except Problem as e:
+            err = str(e)
     return page("""<h2>Edit devices</h2><p class="mu">One device per line: <b>name,ip</b>. Up to {{ max }} devices.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ token }}"><textarea name="devices">{{ text }}</textarea>
 <p class="err">{{ err }}</p><p class="okmsg">{{ msg }}</p><button class="pri">Save devices</button></form>""",
@@ -538,8 +377,7 @@ DASH_MACROS = """{% macro chart(d, title) %}<div class="panel"><h3>{{ title }}</
 @app.route("/admin/dashboard")
 @need("admin")
 def dashboard_week():
-    _, reports, _ = snapshot()
-    d = dashboard.build(reports, 7)
+    d = dashboard.build(ask("incidents")["rows"], 7)
     return page(DASH_MACROS + """<h2>Incidents in the last 7 days</h2><p class="mu">{{ d.window }}: today and the 6 days before. Compared with the 7 days before that.</p>
 <div class="chips"><span class="chip"><b>{{ d.total }}</b> incidents</span><span class="chip">{{ d.compare }}</span><span class="chip"><b>{{ d.open }}</b> open now</span>
 <span class="chip">{{ d.resolved }} resolved this week</span><span class="chip">average recovery: {{ d.average }}</span></div>
@@ -551,12 +389,11 @@ def dashboard_week():
 @app.route("/admin/device/<name>")
 @need("admin")
 def device_dashboard(name):
-    rows, reports, scans_ = snapshot()
-    row = next((r for r in rows if r["name"] == name), None)
+    row = next((r for r in ask("overview")["rows"] if r["name"] == name), None)
     if row is None:
         return page("<h2>Device not found</h2><p class=\"mu\">There is no device with this name. <a class=\"dev\" href=\"/\">Back to Devices</a></p>", tab="home"), 404
     days = 30 if request.args.get("days") == "30" else 7
-    d = dashboard.build(reports, days, device=name)
+    d = dashboard.build(ask("incidents")["rows"], days, device=name)
     return page(DASH_MACROS + """<h2>{{ r.name }} <span class="mu">{{ r.ip }}</span> <span class="pill {{ r.status }}">{{ labels[r.status] }}</span></h2>
 <p class="mu">Last check: {{ r.time }}{% if r.type %} &middot; Type: {{ r.type }}{% endif %}{% if r.scan %} &middot; Last scan: {{ r.scan }}{% endif %}
 {% if r.risk %} &middot; Scan risk: <span class="{{ r.risk }}">{{ r.risk }}</span>{% endif %}</p>
@@ -574,7 +411,7 @@ def device_dashboard(name):
 @app.route("/admin/incidents")
 @need("admin")
 def incidents():
-    _, reports, _ = snapshot()
+    seen = ask("incidents")
     return page("""<h2>Incidents ({{ rows|length }})</h2><p><a class="btn" href="/admin/incidents.csv">Export CSV</a></p><div class="tbl"><table>
 <tr><th>Incident</th><th>Device</th><th>IP</th><th>Problem</th><th>Status</th><th>Started</th><th>Recovered</th><th>Found by</th><th>Details</th></tr>
 {% for r in rows %}<tr><td>{{ r.incident_id }}</td><td>{{ r.device_name }}</td><td>{{ r.ip_address }}</td><td>{{ r.incident_type }}</td>
@@ -582,21 +419,13 @@ def incidents():
 <td>{{ r.found_by or '-' }}</td><td>{{ r.details }}</td></tr>
 {% else %}<tr><td colspan="9" class="mu">No incidents yet.</td></tr>{% endfor %}</table></div>
 <p class="mu" style="font-size:12px">Resolved incidents older than {{ days }} days move to the archive. Export CSV includes them.</p>""",
-                tab="inc", rows=list(reversed(reports)), days=monitor.ARCHIVE_AFTER_DAYS)
+                tab="inc", rows=list(reversed(seen["rows"])), days=seen["days"])
 
 
 @app.route("/admin/incidents.csv")
 @need("admin")
 def incidents_csv():
-    reports = monitor.get_all_incidents()          # archived and current
-    out = io.StringIO()
-    w = csv.DictWriter(out, fieldnames=monitor.FIELDS)
-    w.writeheader()
-    for r in reports:
-        w.writerow({k: csv_safe.csv_safe(v) for k, v in r.items() if k in monitor.FIELDS})   # stops spreadsheet formulas
-    log_admin("exported incidents CSV")
-    events.audit("EXPORT_CSV", who(), source(), rows=len(reports))
-    return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
+    return Response("\ufeff" + ask("export_incidents"), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=incident_history_{datetime.now():%Y%m%d_%H%M%S}.csv"})
 
 
@@ -614,22 +443,17 @@ SCAN_MACRO = """{% macro finding(f) %}<p><span class="{{ f.risk }}">{{ f.risk }}
 @app.route("/admin/scans")
 @need("admin")
 def scans():
-    rows, _, sc = snapshot()
-    shown, other = {}, {}
-    for r in rows:
-        entry = sc.get(r["name"]) or {}
-        s = scanflow.shown(entry)
-        shown[r["name"]] = s
-        other[r["name"]] = entry.get("Deep" if s and s["scan_type"] == "Quick" else "Quick") if s else None
+    rows, found = ask("overview")["rows"], ask("scan_results")
+    results = {r["name"]: found["scans"].get(r["name"]) or {} for r in rows}
     return page(SCAN_MACRO + """<h2>Scan details</h2><p class="mu">Quick scans run every 30 minutes, UDP scans once a day. Deep scans are started
 from the desktop app. Risks come from {{ covered }} known risky services and ports covered.</p>
-{% for r in rows %}{% set s = shown[r.name] %}<div class="card wide"><b>{{ r.name }}</b> <span class="mu">{{ r.ip }}</span>
+{% for r in rows %}{% set s = results[r.name].shown %}<div class="card wide"><b>{{ r.name }}</b> <span class="mu">{{ r.ip }}</span>
 {% if r.scan.startswith('Scanning') %} <span class="mu">({{ r.scan }})</span>{% endif %}
 {% if not s %}<p class="mu">Not scanned yet.</p>{% else %}{{ result(s, 8) }}
-{% if other[r.name] %}<details><summary>Show the older {{ other[r.name].scan_type|lower }} scan ({{ age(other[r.name].scan.scanned_at) }})</summary>
-{{ result(other[r.name], 8) }}</details>{% endif %}{% endif %}
-{% if udp[r.name] %}<hr><b>UDP</b>{{ result(udp[r.name], 8) }}{% endif %}</div>{% endfor %}""",
-                tab="scans", rows=rows, shown=shown, other=other, udp={n: (e or {}).get("UDP") for n, e in sc.items()}, age=shared.age_text, covered=rules.count())
+{% set o = results[r.name].other %}{% if o %}<details><summary>Show the older {{ o.scan_type|lower }} scan ({{ age(o.scan.scanned_at) }})</summary>
+{{ result(o, 8) }}</details>{% endif %}{% endif %}
+{% if results[r.name].udp %}<hr><b>UDP</b>{{ result(results[r.name].udp, 8) }}{% endif %}</div>{% endfor %}""",
+                tab="scans", rows=rows, results=results, age=shared.age_text, covered=found["covered"])
 
 
 @app.route("/admin/users", methods=["GET", "POST"])
@@ -637,16 +461,12 @@ from the desktop app. Risks come from {{ covered }} known risky services and por
 def users():
     msg = err = ""
     if request.method == "POST":
-        who, pw = request.form.get("who", ""), request.form.get("pw", "")
-        if who not in ("admin", "viewer"):
-            err = "Choose admin or viewer."
-        elif len(pw) < MIN_PASSWORD:
-            err = f"Use at least {MIN_PASSWORD} characters."
-        else:
-            save_user(who, pw, who)
-            log_admin(f"changed the {who} password")
-            events.audit("PASSWORD_CHANGED", f"web:{session.get('user', '?')}", source(), target=who)
+        who = request.form.get("who", "")
+        try:
+            ask("set_password", who=who, pw=request.form.get("pw", ""))
             msg = f"The {who} password was saved."
+        except Problem as e:
+            err = str(e)
     return page("""<div class="card"><h2>Passwords</h2><p class="mu">The <b>viewer</b> user can only see whether devices are up or down.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label>User</label>
 <select name="who"><option>viewer</option><option>admin</option></select><label>New password</label><input type="password" name="pw">
@@ -667,12 +487,13 @@ def new_certificate():
     return certificate_fingerprint()
 
 
-def start(cfg=None):
+def start(cfg):
     """Starts the web page on ONE port (security task NM-SEC-01). If the port is busy the page stays off and
     shared.WEB says why; no other port is tried. HTTPS when cfg["web_https"] is on (NM-SEC-02)."""
-    cfg = cfg or settings.load()
     port, https = cfg["web_port"], cfg["web_https"]
     host = "127.0.0.1" if cfg["web_bind"] == "local" else "0.0.0.0"
+    shared.WEB.update(port=None, busy=False, error="")
+    os.makedirs(data_dir.WEB_DIR, exist_ok=True)
     server, problem = https_server.make(app, host, port, https, CERT_FILE, CERT_KEY_FILE, "NetworkMonitor")
     if problem and problem[0] == "cheroot":
         shared.WEB["error"] = "The web page needs 'cheroot'. Run build.bat again."
@@ -682,10 +503,19 @@ def start(cfg=None):
                                "Settings, or run build.bat again.")
         return
     app.config["SESSION_COOKIE_SECURE"] = https          # the cookie is then only sent over HTTPS
-    app.config["LOGIN_CODE"] = cfg.get("admin_login_code", True)
     if problem:
         shared.WEB.update(busy=True, error=f"Web page is OFF: port {port} is used by another program. "
                                            "Close that program or change the port in Settings, then restart.")
         return
-    shared.WEB.update(port=port, scheme="https" if https else "http", first_run=not has_admin(), server=server)
+    shared.WEB.update(port=port, scheme="https" if https else "http", server=server)
     https_server.serve(server, "web")
+
+
+def stop():
+    server = shared.WEB.pop("server", None)              # cheroot's worker threads would keep the program alive
+    if server is not None:
+        try:
+            server.stop()
+        except Exception:
+            pass
+    shared.WEB["port"] = None

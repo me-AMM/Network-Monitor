@@ -5,7 +5,7 @@ import testenv                                                      # first: kee
 import csv, glob, json, os, queue, shutil, sqlite3, unittest
 from unittest import mock
 
-import app, csv_safe, device_ids, events, monitor, old_files, scan_incidents, scanflow, service, settings, store, web, worker
+import app, csv_safe, device_ids, events, monitor, old_files, scan_incidents, scanflow, service, settings, store, users, worker
 
 DEV = [("cam", "192.168.1.30")]
 
@@ -211,7 +211,7 @@ class Import(unittest.TestCase):
         self.assertEqual(store.db.devices(), [("cam 1", "10.0.0.1"), ("router", "10.0.0.254")])
         self.assertEqual(monitor.get_all_incidents(), [OLD] + INCIDENTS)
         self.assertEqual((settings.load()["theme"], settings.load()["web_port"]), ("light", 1800))
-        self.assertEqual(web.load_users()["admin"]["ver"], 3)
+        self.assertEqual(users.load()["admin"]["ver"], 3)
         self.assertEqual(scan_incidents.load_baseline("cam 1", "Quick")["ip"], "10.0.0.1")
 
     def test_everything_moves_and_the_old_files_are_kept(self):

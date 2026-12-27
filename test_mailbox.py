@@ -5,7 +5,7 @@ import json, os, re, smtplib, socket, ssl, threading, time, types
 
 import pytest
 
-import app, events, local_mail, mail_web, mailer, monitor, service, settings, store, tray, web
+import app, engine_api, events, local_mail, mail_web, mailer, monitor, service, settings, store, tray, users, web
 from testenv import TMP as tmp
 
 LAN, HTTPS = {"REMOTE_ADDR": "192.168.1.20"}, "https://localhost"
@@ -86,10 +86,11 @@ def port():
 @pytest.fixture
 def website(port):
     """The website with an admin; the mailbox for the sign-in codes is running."""
-    web.save_user("admin", "correct horse", "admin")
-    web.app.config.update(SESSION_COOKIE_SECURE=True, LOGIN_CODE=True)
-    web.CODE_GAP = 0                                          # the 30-second gap is checked on its own
-    web.FAILS.clear()
+    users.save("admin", "correct horse", "admin")
+    web.app.config["SESSION_COOKIE_SECURE"] = True
+    engine_api.API.login_code = True
+    engine_api.API.code_gap = 0                                          # the 30-second gap is checked on its own
+    engine_api.API.fails.clear()
 
 
 def signed_in_admin():
@@ -247,8 +248,8 @@ def test_started_with_the_app(check):
 
 
 def test_admin_sign_in_code(check, website):
-    svc = service.Service(dict(settings.DEFAULTS))
-    web.save_user("viewer", "battery staple", "viewer")
+    svc = engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
+    users.save("viewer", "battery staple", "viewer")
     w = new_client(web.app)
     before = local_mail.count()
     r = password_step(w)
@@ -260,21 +261,21 @@ def test_admin_sign_in_code(check, website):
           local_mail.count() == before + 1 and code and "Sign-in code" in mail["subject"]
           and '"admin"' in mail["body"] and "192.168.1.20" in mail["body"])
     check("the app keeps only a hash of the code (the code itself is only in the email)",
-          code not in json.dumps(web.CODES) and len(web.CODES) == 1)
+          code not in json.dumps(engine_api.API.codes) and len(engine_api.API.codes) == 1)
     page_html = site_get(w, "/login/code").get_data(as_text=True)
     check("the code page says where to read the code", "Enter the sign-in code" in page_html and "Mailbox window" in page_html)
     r = site_post(w, "/login/code", {"code": "000000" if code != "000000" else "111111"})
     check("a wrong code is refused and the admin is still not signed in", "Wrong code." in r.get_data(as_text=True)
           and site_get(w, "/admin/devices").status_code == 302 and audited("LOGIN_CODE_FAILED"))
     with w.session_transaction(base_url=HTTPS) as sess:
-        used_cid = sess["code"]
+        used = sess["step"]
     r = site_post(w, "/login/code", {"code": code[:3] + " " + code[3:]})
     check("the right code signs the admin in (spaces in it are fine); the log says a second factor was used",
           r.status_code == 302 and site_get(w, "/admin/devices").status_code == 200
           and any("one-time code" in str(e["details"].get("second_factor", "")) for e in audited("LOGIN_SUCCESS")))
     replay = new_client(web.app)
     with replay.session_transaction(base_url=HTTPS) as sess:
-        sess["code"] = used_cid
+        sess["step"] = used
     r = site_post(replay, "/login/code", {"code": code})
     check("a code works only once", r.status_code == 302 and "/login" in r.headers["Location"]
           and site_get(replay, "/admin/devices").status_code == 302)
@@ -292,7 +293,7 @@ def test_admin_sign_in_code(check, website):
     password_step(late)
     code, _ = newest_code()
     with late.session_transaction(base_url=HTTPS) as sess:
-        web.CODES[sess["code"]]["expires"] = time.time() - 1
+        engine_api.API.codes[sess["step"]["code"]]["expires"] = time.time() - 1
     r = site_post(late, "/login/code", {"code": code})
     check("after 5 minutes the code no longer works", r.status_code == 302 and "expired" in r.headers["Location"])
     first, second = new_client(web.app), new_client(web.app)
@@ -305,7 +306,7 @@ def test_admin_sign_in_code(check, website):
     changed = new_client(web.app)
     password_step(changed)
     code, _ = newest_code()
-    web.save_user("admin", "correct horse", "admin")                  # the password is set again meanwhile
+    users.save("admin", "correct horse", "admin")                  # the password is set again meanwhile
     r = site_post(changed, "/login/code", {"code": code})
     check("a password change between the two steps cancels the sign-in", r.status_code == 302 and "changed" in r.headers["Location"])
     check("the code form needs its own token (CSRF)", changed.post("/login/code", data={"code": "1", "csrf": "x"},
@@ -320,12 +321,12 @@ def test_admin_sign_in_code(check, website):
           r.status_code == 302 and "locked" in r.headers["Location"] and audited("LOGIN_CODE_LOCKED"))
     r = password_step(new_client(web.app), env=GUESS)
     check("... so even the right password waits a few minutes there", "Too many attempts" in r.get_data(as_text=True))
-    web.FAILS.clear()
-    web.CODE_GAP = 30
+    engine_api.API.fails.clear()
+    engine_api.API.code_gap = 30
     r = password_step(new_client(web.app))
     check("at most one new code every 30 seconds (nobody can flood the mailbox)",
           "less than 30 seconds" in r.get_data(as_text=True))
-    web.CODE_GAP = 0
+    engine_api.API.code_gap = 0
     v = new_client(web.app)
     r = password_step(v, user="viewer", pw="battery staple")
     check("viewers sign in with their password only (no code)", r.status_code == 302 and r.headers["Location"].endswith("/"))
@@ -336,9 +337,9 @@ def test_admin_sign_in_code(check, website):
     svc.save_settings(dict(settings.DEFAULTS, admin_login_code=False))
     r = password_step(new_client(web.app))
     check("switched off in Settings (applied at once), the admin password alone signs in again",
-          r.status_code == 302 and r.headers["Location"].endswith("/") and web.app.config["LOGIN_CODE"] is False)
+          r.status_code == 302 and r.headers["Location"].endswith("/") and engine_api.API.login_code is False)
     svc.save_settings(dict(settings.DEFAULTS))
-    check("switched back on, the code is needed again", web.app.config["LOGIN_CODE"] is True)
+    check("switched back on, the code is needed again", engine_api.API.login_code is True)
 
 
 def test_mailbox_page(check, website):
@@ -359,7 +360,7 @@ def test_mailbox_page(check, website):
     r = site.post("/login", data={"csrf": "t" * 32, "user": "mailbox", "pw": "judges-read-alerts"}, base_url=HTTPS,
                   environ_overrides=LAN)
     check("the mailbox password does not sign in to the website",
-          "Wrong user name or password" in r.get_data(as_text=True) and "mailbox" not in web.load_users())
+          "Wrong user name or password" in r.get_data(as_text=True) and "mailbox" not in users.load())
     p = new_client(mb)
     r = post(p, "/login", {"pw": "judges-read-alerts"}, https=False)
     check("sign-in from another device over plain HTTP is refused", "encrypted connection" in r.get_data(as_text=True)

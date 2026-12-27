@@ -2,10 +2,11 @@
 upload/restore, moved-device detection, the web page and the dashboards. No network, no nmap and no window needed."""
 import copy, csv, json, os, queue, shutil, sqlite3, time
 from datetime import datetime, timedelta
+from unittest import mock
 
 import pytest
 
-import dashboard, discovery, monitor, old_files, parser, rules, scan_incidents, scanflow, scheduler, shared, store, web
+import dashboard, discovery, engine_api, monitor, old_files, parser, rules, scan_incidents, scanflow, scheduler, shared, store, users, web
 import testenv
 import worker as worker_mod
 from testenv import TMP as tmp
@@ -35,11 +36,11 @@ def samples():
     return quick, deep
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def admin():
     """A browser in which the admin is signed in to the web page."""
-    web.save_user("admin", "correct horse", "admin")
-    web.app.config["LOGIN_CODE"] = False      # the admin's one-time sign-in code is checked in test_mailbox.py
+    users.save("admin", "correct horse", "admin")
+    engine_api.API.login_code = False      # the admin's one-time sign-in code is checked in test_mailbox.py
     c = web.app.test_client()
     c.post("/login", data={"csrf": token(c), "user": "admin", "pw": "correct horse"})
     return c
@@ -342,10 +343,12 @@ def test_web_page(check, admin):
     check("web: scan details show the type and the older Deep scan", "Quick scan finished" in scans and "older deep scan" in scans)
     check("web: incidents page shows Problem and Found by", "Found by" in c.get("/admin/incidents").get_data(as_text=True))
     check("web: CSV export works", c.get("/admin/incidents.csv").status_code == 200)
+    svc = engine_api.API.svc = mock.Mock()
+    svc.do = lambda fn: fn()
     c.post("/admin/move", data={"csrf": token(c), "name": "old1", "new_ip": "192.168.1.50", "answer": "yes"})
-    cmd = shared.WEB_COMMANDS.get_nowait() if not shared.WEB_COMMANDS.empty() else None
-    check("web: an admin can confirm a move (handed to the window)", cmd and cmd[:4] == ("move", "old1", "192.168.1.50", True))
-    with open(web.ACTION_LOG, encoding="utf-8") as f:
+    check("web: an admin can confirm a move (handed to the engine)",
+          svc.answer_move.call_args == mock.call(True, "old1", "192.168.1.50", who="web:admin"))
+    with open(engine_api.ACTION_LOG, encoding="utf-8") as f:
         check("web: the confirmation is in the admin action log", "confirmed that old1 moved" in f.read())
     fav, logo = web.app.test_client().get("/favicon.ico"), web.app.test_client().get("/logo.png")    # no login
     check("web: the browser tab icon and the header logo load without a login",

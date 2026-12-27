@@ -18,8 +18,11 @@ import argparse, os, platform, queue, signal, sys, time
 
 if platform.system() != "Windows":
     sys.exit("Network Monitor runs on Windows only.")
+if "--web-service" in sys.argv[1:]:                 # the web page's own process: it leaves before any part of the engine is loaded
+    import web_service
+    sys.exit(web_service.host())
 
-import data_dir, events, keystore, local_mail, mailer, monitor, old_files, scanner, settings, shared, store      # noqa: E402
+import data_dir, events, keystore, local_mail, mailer, monitor, old_files, scanner, settings, shared, store, users      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
 
 
@@ -72,6 +75,7 @@ def check_build(out_file):
         ("TLS for the web pages (cheroot)", lambda d: __import__("cheroot.ssl.builtin")),
         ("database (SQLite)", lambda d: check_database(os.path.join(d, "t.db"))),
         ("web page (Flask)", lambda d: __import__("web")),
+        ("web page service", lambda d: (__import__("web_service"), __import__("pipe"))),
         ("mailbox page", lambda d: __import__("mail_web")),
         ("mail server (aiosmtpd)", lambda d: __import__("aiosmtpd.controller")),
         ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
@@ -155,6 +159,7 @@ def prepare_for_setup(out_file):
                 raise AlreadyRunning(monitor.DATA_DIR)
             open_data()                                 # here someone sees the problem, in the service nobody would
             store.db.close()
+            data_dir.prepare_web()
             code, text = 0, data_dir.ADVICE if moved else ""
     except keystore.KeyMissing as e:
         code, text = 1, str(e)
@@ -170,7 +175,7 @@ def prepare_for_setup(out_file):
 def set_password(who):
     import getpass
     try:
-        page = __import__("mail_web" if who == "mailbox" else "web")
+        page = __import__("mail_web") if who == "mailbox" else users
     except Exception as e:
         say(f"The {'mailbox' if who == 'mailbox' else 'web'} page is not available ({e}). Run build.bat first.")
         return 1
@@ -184,7 +189,7 @@ def set_password(who):
     if who == "mailbox":
         page.save_password(pw)
     else:
-        page.save_user(who, pw, who)
+        users.save(who, pw, who)
     if take_lock():                     # only when the app is not running: the journal has one writer
         events.init(monitor.DATA_DIR, monitor.get_all_incidents)
         events.audit("PASSWORD_CHANGED", f"cli:{getpass.getuser()}", "command line", target=who)
@@ -193,6 +198,16 @@ def set_password(who):
             f"{settings.load()['mailbox_page_port']}).")
     else:
         say(f"The {who} password was saved. Sign in on the web page with the user name {who}.")
+    return 0
+
+
+def new_certificate():
+    if service_is_running():                # the web page's account can change that folder: see data_dir.prepare_web()
+        say("Stop the service \"Network Monitor web page\" in services.msc first, and start it again afterwards.")
+        return 1
+    import web
+    say(f"New certificate made. SHA-256 {web.new_certificate()}")
+    say("Restart Network Monitor so the web page uses it.")
     return 0
 
 
@@ -237,7 +252,7 @@ def open_log():
 
 def run_service(stopping):
     """The engine without a window or a terminal, until stopping is set. Windows runs this (winservice.py)."""
-    data_dir.prepare()
+    data_dir.prepare()                      # not prepare_web(): the web page may be running, see there
     if not take_lock():
         raise AlreadyRunning(monitor.DATA_DIR)
     news = open_data()
@@ -255,9 +270,7 @@ def run_service(stopping):
     if news:
         svc.events.put(("alert", news))
     try:
-        svc.start()
-        if shared.WEB["error"]:
-            on_event("alert", shared.WEB["error"])
+        svc.start(web_page="service")
         while not stopping.wait(0.25):
             svc.pump()
     finally:
@@ -374,6 +387,8 @@ def main():
         return winservice.host()
     try:                                    # before anything reads or writes a file
         data_dir.prepare()
+        if not service_is_running():
+            data_dir.prepare_web()
     except AlreadyRunning:
         already_running_message(args.headless)
         return 3
@@ -400,11 +415,9 @@ def main():
     if args.show_fingerprint or args.new_certificate:
         import web
         if args.new_certificate:
-            say(f"New certificate made. SHA-256 {web.new_certificate()}")
-            say("Restart Network Monitor so the web page uses it.")
-        else:
-            fp = web.certificate_fingerprint()
-            say(f"SHA-256 {fp}" if fp else "There is no certificate yet. It is made the first time the web page starts with HTTPS.")
+            return new_certificate()
+        fp = web.certificate_fingerprint()
+        say(f"SHA-256 {fp}" if fp else "There is no certificate yet. It is made the first time the web page starts with HTTPS.")
         return 0
 
     headless = args.headless

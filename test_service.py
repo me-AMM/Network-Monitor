@@ -3,7 +3,7 @@ import testenv                                                      # first: kee
 import json, os, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
-import app, events, journal, keystore, winservice
+import app, data_dir, events, journal, keystore, pipe, test_split, winservice
 from single_instance import AlreadyRunning, SingleInstance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -86,7 +86,9 @@ class Engine(unittest.TestCase):
                 port = s.getsockname()[1]
             with open(os.path.join(data, "settings.json"), "w", encoding="utf-8") as f:
                 json.dump({"web_port": port, "web_bind": "local", "local_mailbox": False}, f)
-            code = ("import app, sys, threading; stop = threading.Event();"
+            name, me = rf"\\.\pipe\netmon_test_{os.getpid()}", test_split.ME
+            code = (f"import pipe; pipe.NAME, pipe.OWNER, pipe.CLIENT = {name!r}, {me!r}, {me!r};"
+                    "import app, sys, threading; stop = threading.Event();"
                     "threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start();"
                     "app.run_service(stop); print('stopped')")
             run = subprocess.Popen([sys.executable, "-c", code], cwd=HERE, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -94,11 +96,13 @@ class Engine(unittest.TestCase):
             try:
                 answered = False
                 for _ in range(100):
-                    with socket.socket() as s:
-                        s.settimeout(0.3)
-                        if s.connect_ex(("127.0.0.1", port)) == 0:
-                            answered = True
-                            break
+                    try:
+                        with mock.patch.object(pipe, "NAME", name), mock.patch.object(pipe, "OWNER", me):
+                            self.assertEqual(pipe.ask({"do": "web_settings"})["ok"]["web_port"], port)
+                        answered = True
+                        break
+                    except pipe.EngineOff:
+                        pass
                     if run.poll() is not None:
                         break
                     time.sleep(0.2)
@@ -154,6 +158,17 @@ class WindowsService(unittest.TestCase):
         self.assertIn("https://localhost:", shown.call_args[0][0])
 
 
+class Certificate(unittest.TestCase):
+    def test_no_new_certificate_from_outside_while_the_web_page_service_runs(self):
+        """SYSTEM or an administrator must not write into a folder that the web page's account can change."""
+        import web
+        with mock.patch.object(app, "service_is_running", return_value=True), mock.patch.object(web, "new_certificate") as made, \
+                mock.patch.object(app, "say") as said:
+            self.assertEqual(app.new_certificate(), 1)
+        self.assertFalse(made.called)
+        self.assertIn("Stop the service", said.call_args[0][0])
+
+
 class Setup(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(HERE, "installer.iss"), encoding="utf-8") as f:
@@ -170,6 +185,21 @@ class Setup(unittest.TestCase):
         self.assertRegex(self.iss, r"function PrepareToInstall[^;]*;[^;]*\n\s*StopService;")
         uninstall = self.iss[self.iss.index("[UninstallRun]"):self.iss.index("[Code]")]
         self.assertLess(uninstall.index("stop {#ServiceName}"), uninstall.index("delete {#ServiceName}"))
+
+    def test_the_web_page_gets_its_own_account_with_almost_no_rights(self):
+        self.assertIn(f'#define WebServiceName "{data_dir.WEB_SERVICE}"', self.iss)
+        joined = " ".join(self.iss.split()).replace("' + '", "")           # the command is written over two lines
+        self.assertIn(r'''\" --web-service" start= delayed-auto obj= "NT SERVICE\{#WebServiceName}"''', joined)
+        self.assertIn("privs {#WebServiceName} SeChangeNotifyPrivilege", self.iss)
+        for name in ("{#ServiceName}", "{#WebServiceName}"):           # both go with the program
+            self.assertIn(f"delete {name}", self.iss[self.iss.index("[UninstallRun]"):self.iss.index("[Code]")])
+            self.assertIn(f"'stop {name}'", self.iss)
+
+    def test_the_folder_of_the_web_page_is_never_opened_for_everybody(self):
+        """ProtectFolder resets the permissions of the program's files. The private folders must be left out."""
+        loop = self.iss[self.iss.index("function ProtectFolder"):self.iss.index("function PrepareData")]
+        for folder in ("data", "web"):
+            self.assertIn(f"(CompareText(Item.Name, '{folder}') <> 0)", loop)
 
     def test_no_service_without_the_journal_key(self):
         """PrepareData fails when the key is missing, and then the service is not registered."""

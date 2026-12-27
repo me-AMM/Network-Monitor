@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import csv, ipaddress, os, queue, subprocess, sys, threading, time
 
-import csv_safe, device_ids, devices_io, discovery, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store
+import csv_safe, device_ids, devices_io, discovery, engine_api, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
 
 try:
@@ -84,7 +84,9 @@ class Service:
         self.deep_running = set()
         self.paused = self.checking = False
         self.last_round = self.deadline = None
-        self.worker = self.scans = None
+        self.worker = self.scans = self.pipe = None
+        self.main_thread = None                 # the thread that calls pump()
+        self.calls = queue.Queue()              # work from other threads (the web page), see do()
         self.web_url = self.mailbox_url = ""
         self.devices, self.load_problem = load_devices()
         self.ids_retry = None
@@ -107,11 +109,17 @@ class Service:
             monitor.warn("Could not save the device IDs. It will be tried again. Check the free disk space.")
 
     # ---- start and stop
-    def start(self, with_web=True):
+    def start(self, web_page="here"):
+        """web_page: "here" = in this process, "service" = only the pipe for the web page service (web_service.py), "" = none."""
         monitor.LISTENERS.append(self._on_incident)
         events.audit("APP_STARTED", "engine", "engine", version="4")
-        if with_web:
+        engine_api.API.svc = self
+        engine_api.API.login_code = self.cfg.get("admin_login_code", True)
+        if web_page == "here":
             self.start_web()
+        elif web_page == "service":
+            import pipe
+            self.pipe = pipe.Server(engine_api.API.call)       # raises when another program has the name of the pipe
         self.start_mailbox()
         if events.JOURNAL is not None:
             threading.Thread(target=self._integrity_loop, daemon=True, name="integrity").start()
@@ -128,7 +136,9 @@ class Service:
     def start_web(self):
         if web is None:
             return
+        web.connect(engine_api.local)
         web.start(self.cfg)
+        shared.WEB["first_run"] = not users.has_admin()
         if shared.WEB["port"]:
             host = "localhost" if self.cfg.get("web_bind") == "local" else discovery.local_ip()
             self.web_url = shared.web_url(host)
@@ -166,12 +176,10 @@ class Service:
         if self.worker:
             self.worker.stop()
             self.worker.join(timeout=3)
-        server = shared.WEB.pop("server", None)          # cheroot's worker threads would keep the program alive
-        if server is not None:
-            try:
-                server.stop()
-            except Exception:
-                pass
+        if self.pipe:
+            self.pipe.stop()
+        if web is not None:
+            web.stop()
         if mail_web is not None:
             mail_web.stop()
         local_mail.stop()
@@ -189,8 +197,7 @@ class Service:
         changed = {k: ("(hidden)" if k == "smtp_password" else v) for k, v in cfg.items() if self.cfg.get(k) != v}
         self.cfg = dict(cfg)
         settings.save(self.cfg)
-        if web is not None:                     # the sign-in code switch works at once, no restart needed
-            web.app.config["LOGIN_CODE"] = self.cfg.get("admin_login_code", True)
+        engine_api.API.login_code = self.cfg.get("admin_login_code", True)       # works at once, no restart needed
         if changed:
             events.audit("SETTINGS_CHANGED", who or events.desktop_actor(), "desktop", changed=changed)
 
@@ -233,12 +240,13 @@ class Service:
 
     def pump(self, limit=500):
         """Handles what happened since the last call. Call it often (the window does it every 120 ms)."""
+        self.main_thread = threading.get_ident()
         try:
             for _ in range(limit):
                 self._handle(self.events.get_nowait())
         except queue.Empty:
             pass
-        self._web_commands()
+        self._run_calls()
         new = []
         try:
             while True:
@@ -318,17 +326,37 @@ class Service:
             else:
                 self._alert(f"Deep scan: {name} done, {plural(len(self.deep_running), 'device')} to go.", 8, error=False)
 
-    def _web_commands(self):
-        try:
-            while True:
-                cmd = shared.WEB_COMMANDS.get_nowait()
-                if cmd[0] == "devices":
-                    self.save_devices(cmd[1], who=f"web:{cmd[2]}" if len(cmd) > 2 else "web")
-                elif cmd[0] == "move":
-                    _, name, new_ip, confirm, who = cmd
-                    self.answer_move(confirm, name, new_ip, who=f"web:{who}")
-        except queue.Empty:
-            pass
+    def do(self, fn, wait=15):
+        """Runs fn() on the thread that calls pump() and returns its result: changes never run at the same time."""
+        if self.main_thread in (None, threading.get_ident()):
+            return fn()
+        call = {"fn": fn, "done": threading.Event(), "lock": threading.Lock(), "state": "waiting"}
+        self.calls.put(call)
+        if not call["done"].wait(wait):
+            with call["lock"]:
+                if call["state"] == "waiting":
+                    call["state"] = "given up"         # so it is not done later, when nobody expects it any more
+                    raise OSError("The engine is busy, so nothing was changed. Try again.")
+            call["done"].wait()
+        if "error" in call:
+            raise call["error"]
+        return call["result"]
+
+    def _run_calls(self):
+        while True:
+            try:
+                call = self.calls.get_nowait()
+            except queue.Empty:
+                return
+            with call["lock"]:
+                if call["state"] != "waiting":
+                    continue
+                call["state"] = "running"
+            try:
+                call["result"] = call["fn"]()
+            except Exception as e:                     # for the one who asked, not for the engine
+                call["error"] = e
+            call["done"].set()
 
     # ---- controls
     def set_paused(self, paused, who=None):

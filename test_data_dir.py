@@ -5,7 +5,7 @@ import testenv                                                      # first: kee
 import hashlib, importlib, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
-import monitor, web
+import monitor
 from single_instance import AlreadyRunning, SingleInstance
 
 try:
@@ -86,13 +86,37 @@ class Migration(unittest.TestCase):
             self.assertNotIn("data\\" + rel, after)
         self.assertFalse(os.path.exists(os.path.join(self.program, "mailbox")))
 
-    def test_a_cookie_key_that_may_have_been_read_is_not_used_again(self):
-        self.prepare()
-        with mock.patch.object(web, "KEY_FILE", os.path.join(self.data, "secret.key")):
-            key = web._secret()
-            self.assertEqual(web._secret(), key)                   # saved and used again on the next start
-        self.assertEqual(len(key), 32)
-        self.assertNotEqual(key, self.before["secret.key"])
+    def web_files(self):
+        folder = os.path.join(self.program, "web")
+        return {n: open(os.path.join(folder, n)).read() for n in os.listdir(folder)}
+
+    def prepare_web(self, allowed=True):
+        with mock.patch.object(data_dir, "is_private", lambda p, also=(): bool(also) and allowed and len(self.icacls) > 2):
+            data_dir.prepare_web(self.data, os.path.join(self.program, "web"), installed=True)
+
+    def test_the_web_page_keeps_its_certificate_in_its_own_folder(self):
+        for name in ("web_key.pem", "web_cert.pem"):
+            self.write("data\\" + name, name)
+        self.prepare_web()
+        self.assertEqual(self.web_files(), {"web_key.pem": "web_key.pem", "web_cert.pem": "web_cert.pem"})
+        self.write("web\\web_key.pem", "new")                       # made later by the web page itself
+        self.prepare_web()
+        self.assertEqual(self.web_files()["web_key.pem"], "new")
+        text = " ".join(" ".join(c) for c in self.icacls)
+        self.assertIn(f"*{data_dir.WEB_ACCOUNT}:(OI)(CI)M", text)
+        self.assertNotIn("S-1-5-32-545", text)                      # Users
+
+    def test_no_key_goes_into_a_folder_that_is_not_protected(self):
+        self.write("data\\web_key.pem", "key")
+        self.write("data\\web_cert.pem", "cert")
+        self.assertRaises(OSError, self.prepare_web, allowed=False)
+        self.assertEqual(self.web_files(), {})
+
+    def test_the_number_of_a_service_account(self):
+        """Compared with an account that every Windows has."""
+        import win32security
+        real = win32security.ConvertSidToStringSid(win32security.LookupAccountName(None, r"NT SERVICE\TrustedInstaller")[0])
+        self.assertEqual(data_dir.service_sid("TrustedInstaller"), real)
 
     def test_folder_is_private_before_anything_is_copied(self):
         real, seen = shutil.copy2, []
@@ -183,10 +207,10 @@ class Private(unittest.TestCase):
     def test_reading_the_permissions(self):
         self.assertIsNotNone(data_dir, "there is no protected data folder")
         good = "D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
-        self.assertTrue(data_dir._only_admins(good))
+        self.assertTrue(data_dir._only_for(good, {"BA", "SY"}))
         for bad in (good + "(A;OICI;0x1200a9;;;BU)", "D:AI(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)", "D:P", "", "D:NO_ACCESS_CONTROL",
                     good + "(A;OICI;0x1200a9;;;S-1-5-21-1-2-3-1001)"):
-            self.assertFalse(data_dir._only_admins(bad), bad)
+            self.assertFalse(data_dir._only_for(bad, {"BA", "SY"}), bad)
 
     def test_a_normal_folder_is_not_private(self):
         self.assertIsNotNone(data_dir, "there is no protected data folder")

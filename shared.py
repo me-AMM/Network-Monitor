@@ -1,5 +1,5 @@
 """Data shared between the window, the scanners and the web page (all run in one process)."""
-import ipaddress, queue, re, threading, time
+import ipaddress, re, threading, time
 from datetime import datetime
 
 MAX_DEVICES = 50
@@ -9,7 +9,6 @@ LOCK = threading.RLock()
 STATE = {"devices": [], "snaps": {}, "reports": [], "scans": {},
          "moves": {},         # name -> {"old_ip", "new_ip", "mac", "found_at"}: waiting for an admin to confirm
          "busy": {}}          # name -> "Quick", "Deep" or "UDP" while a scan runs
-WEB_COMMANDS = queue.Queue()          # the web page asks the window to apply changes through this
 WEB = {"port": None, "error": "", "first_run": False, "scheme": "http", "busy": False}
 
 

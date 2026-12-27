@@ -17,6 +17,7 @@
 ;   {app}\data   everything the program writes: settings, devices, incidents, journal, mailbox, keys and password
 ;                files. Only Administrators and SYSTEM can open it. NetworkMonitor.exe --prepare-data makes it and
 ;                moves the files of older versions into it (data_dir.py, tested by test_data_dir.py).
+;   {app}\web    the HTTPS certificate of the web page and its key. The same, plus the web page's own Windows account.
 ; The files keep their normal formats (no encryption).
 
 #define AppName "Network Monitor"
@@ -25,6 +26,7 @@
 #define ExeName "NetworkMonitor.exe"
 #define TaskName "Network Monitor"
 #define ServiceName "NetworkMonitor"
+#define WebServiceName "NetworkMonitorWeb"
 
 [Setup]
 AppId={{8F3A9C2E-5B7D-4E1A-9C6F-2D4B8E0A1F37}
@@ -79,6 +81,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""N
 Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent; Check: not WizardIsTaskSelected('service')
 
 [UninstallRun]
+Filename: "{sys}\net.exe"; Parameters: "stop {#WebServiceName}"; Flags: runhidden; RunOnceId: "StopWebService"
+Filename: "{sys}\sc.exe"; Parameters: "delete {#WebServiceName}"; Flags: runhidden; RunOnceId: "DelWebService"
 Filename: "{sys}\net.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden; RunOnceId: "StopService"
 Filename: "{sys}\sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden; RunOnceId: "DelService"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor web page"""; Flags: runhidden; RunOnceId: "DelWebRule"
@@ -144,7 +148,8 @@ begin
   if FindFirst(App + '\*', Item) then
   try
     repeat
-      if (Item.Name <> '.') and (Item.Name <> '..') and (CompareText(Item.Name, 'data') <> 0) then
+      if (Item.Name <> '.') and (Item.Name <> '..') and (CompareText(Item.Name, 'data') <> 0) and
+         (CompareText(Item.Name, 'web') <> 0) then
         Result := RunHidden(Icacls, '"' + App + '\' + Item.Name + '" /reset /T /C /Q') and Result;
     until not FindNext(Item);
   finally
@@ -172,6 +177,25 @@ begin
   Result := Ok;
 end;
 
+{ The web page is a second service, because other devices can reach it. It runs as "NT SERVICE\NetworkMonitorWeb": Windows makes
+  this account itself, without a password. It may read the program and use the folder web, and it cannot open the data folder.
+  "privs" takes away every special right except the one that all programs have. }
+function RegisterWebService: Boolean;
+var
+  Sc, Settings: String;
+begin
+  Sc := ExpandConstant('{sys}\sc.exe');
+  Settings := ' {#WebServiceName} binPath= "\"' + ExpandConstant('{app}\{#ExeName}') + '\" --web-service" start= delayed-auto ' +
+              'obj= "NT SERVICE\{#WebServiceName}" DisplayName= "{#AppName} web page"';
+  Result := RunHidden(Sc, 'create' + Settings) or RunHidden(Sc, 'config' + Settings);
+  if not Result then
+    Exit;
+  RunHidden(Sc, 'description {#WebServiceName} "Shows the Network Monitor web page. It gets everything from the service {#AppName}."');
+  RunHidden(Sc, 'failure {#WebServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/60000');
+  Result := RunHidden(Sc, 'privs {#WebServiceName} SeChangeNotifyPrivilege') and
+            RunHidden(ExpandConstant('{sys}\net.exe'), 'start {#WebServiceName}');
+end;
+
 { The Windows service runs the program as SYSTEM, because nmap needs full network access. "delayed-auto" starts it about
   two minutes after Windows, when the network is ready: otherwise every device would look switched off. Windows starts it
   again one minute after a crash. The path is in quotes, so Windows cannot run another program such as C:\Program.exe. }
@@ -185,22 +209,24 @@ begin
   Result := RunHidden(Sc, 'create' + Settings) or RunHidden(Sc, 'config' + Settings);
   if not Result then
     Exit;
-  RunHidden(Sc, 'description {#ServiceName} "Pings and scans your devices and serves the Network Monitor web page."');
+  RunHidden(Sc, 'description {#ServiceName} "Pings and scans your devices and opens incidents (Network Monitor)."');
   RunHidden(Sc, 'failure {#ServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/60000');
   { The service replaces the task that older versions made to start the window at logon. }
   RunHidden(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "{#TaskName}" /F');
-  Result := RunHidden(ExpandConstant('{sys}\net.exe'), 'start {#ServiceName}');
+  Result := RunHidden(ExpandConstant('{sys}\net.exe'), 'start {#ServiceName}') and RegisterWebService;
 end;
 
 { Both do nothing when there is no service. }
 procedure StopService;
 begin
+  RunHidden(ExpandConstant('{sys}\net.exe'), 'stop {#WebServiceName}');
   RunHidden(ExpandConstant('{sys}\net.exe'), 'stop {#ServiceName}');
 end;
 
 procedure RemoveService;
 begin
   StopService;
+  RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#WebServiceName}');
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#ServiceName}');
 end;
 

@@ -4,7 +4,7 @@ import ipaddress, json, os, smtplib, subprocess, threading
 
 from PIL import Image
 
-import discovery, mailer, monitor, service, settings, shared, store, tray
+import discovery, engine_api, mailer, monitor, service, settings, shared, store, tray, users
 from testenv import TMP as tmp
 
 good = dict(settings.DEFAULTS, email_enabled=True, smtp_host="smtp.example.com", smtp_user="me@example.com",
@@ -127,16 +127,19 @@ def test_service_without_a_window(check):
     svc.save_devices([("cam1", "10.0.0.5"), ("new", "10.0.0.9")])
     check("saving devices stores them and tells the window", service.load_devices()[0] == [("cam1", "10.0.0.5"), ("new", "10.0.0.9")]
           and ("devices",) in events)
-    shared.WEB_COMMANDS.put(("devices", [("cam1", "10.0.0.5")]))
-    svc.pump()
+    engine_api.API.svc = svc
+    users.save("admin", "correct horse", "admin")
+    engine_api.API.login_code = False
+    admin = {"ip": "127.0.0.1", "token": engine_api.local({"do": "login", "args": {"user": "admin", "pw": "correct horse"},
+                                                           "ip": "127.0.0.1"})["ok"]["token"]}
+    engine_api.local({"do": "save_devices", "args": {"devices": [("cam1", "10.0.0.5")]}, **admin})
     check("a device change from the web page is applied without a window", svc.devices == [("cam1", "10.0.0.5")])
     svc.events.put(("moved", "cam1", "10.0.0.5", "10.0.0.77", "AA:BB:CC:DD:EE:FF"))
     mail_items = svc.mailer.items
     svc.pump()
     check("a moved device waits for an admin and is emailed", "cam1" in svc.pending_moves()
           and any("MOVED?" in t for _, t in list(mail_items.queue)))
-    shared.WEB_COMMANDS.put(("move", "cam1", "10.0.0.77", True, "admin"))
-    svc.pump()
+    engine_api.local({"do": "answer_move", "args": {"name": "cam1", "new_ip": "10.0.0.77", "yes": True}, **admin})
     check("a web admin can confirm the move without a window", svc.devices == [("cam1", "10.0.0.77")] and not svc.pending_moves())
     svc.events.put(("devices", [{"name": "cam1", "ip": "10.0.0.77", "status": "no_response", "time": monitor.now(),
                                  "prev_status": None, "prev_time": None, "incident": None}]))

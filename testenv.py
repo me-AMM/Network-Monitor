@@ -1,7 +1,7 @@
 """Import this FIRST in every test. It keeps the tests away from your real data:
 - all data files go to a new temporary folder (NETMON_DATA_DIR, which only works when running from source);
 - the journal key is not read from or written to Windows Credential Manager."""
-import atexit, os, shutil, tempfile
+import atexit, os, shutil, sys, tempfile
 
 TMP = tempfile.mkdtemp(prefix="netmon_test_")
 os.environ["NETMON_DATA_DIR"] = TMP
@@ -21,8 +21,11 @@ def use_temp_files():
 
 def clean():
     """Empties the temporary folder (except the rules tables) and forgets everything kept in memory."""
-    import monitor, store
+    import engine_api, monitor, store
     store.db.close()
+    engine_api.API.__init__()                    # no session, code or lockout from the test before
+    if "web" in sys.modules:
+        sys.modules["web"].connect(engine_api.local)
     for name in set(os.listdir(TMP)) - {"rules.csv", "device_types.csv"}:
         path = os.path.join(TMP, name)
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)

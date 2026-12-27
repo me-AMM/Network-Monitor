@@ -7,7 +7,7 @@ NM-SEC-04  tamper-evident journal: incident events, audit events, CSV check, anc
 """
 import json, os, socket, sqlite3, ssl, subprocess, sys, time, urllib.request
 
-import csv_safe, events, keystore, monitor, shared, store, web
+import csv_safe, engine_api, events, keystore, monitor, shared, store, users, web
 from single_instance import AlreadyRunning, SingleInstance
 from testenv import TMP as tmp
 
@@ -61,7 +61,6 @@ def test_one_running_copy_and_one_port(check):
 
 def test_https_and_sign_in(check):
     cfg = {"web_port": free_port(), "web_https": True, "web_bind": "local"}
-    shared.WEB.update(port=None, busy=False, error="")
     web.start(cfg)
     time.sleep(0.5)
     check("the web page starts with HTTPS on the chosen port", shared.WEB["port"] == cfg["web_port"]
@@ -103,9 +102,9 @@ def test_https_and_sign_in(check):
     web.tls_cert.ensure_certificate(web.CERT_FILE, web.CERT_KEY_FILE)
     check("the certificate is made once and reused (same fingerprint)", fp and web.certificate_fingerprint() == fp)
 
-    web.save_user("admin", "correct horse", "admin")
-    web.save_user("viewer", "battery staple", "viewer")
-    web.app.config["LOGIN_CODE"] = False      # the admin's one-time sign-in code is checked in test_mailbox.py
+    users.save("admin", "correct horse", "admin")
+    users.save("viewer", "battery staple", "viewer")
+    engine_api.API.login_code = False      # the admin's one-time sign-in code is checked in test_mailbox.py
 
     web.app.config["SESSION_COOKIE_SECURE"] = False       # as when HTTPS is turned off in Settings
     c = client()
@@ -134,18 +133,18 @@ def test_https_and_sign_in(check):
     check("on this PC itself admin pages still work over HTTP (localhost never crosses the network)",
           h.get("/admin/devices").status_code == 200)
     web.app.config["SESSION_COOKIE_SECURE"] = True
-    with a.session_transaction(base_url="https://localhost") as s:
-        s["last_action"] = time.time() - web.ADMIN_IDLE - 5
+    for s in engine_api.API.sessions.values():
+        s["last"] -= engine_api.ADMIN_IDLE + 5
     r = a.get("/admin/devices?auto=1", base_url="https://localhost", environ_overrides=LAN)
     check("an admin idle for 15 minutes is signed out (the auto refresh does not count)",
           r.status_code == 302 and "/login" in r.headers["Location"])
     b = client()
     b.post("/login", data={"csrf": "t" * 32, "user": "admin", "pw": "correct horse"}, base_url="https://localhost",
            environ_overrides=LAN)
-    web.save_user("admin", "a new long password", "admin")
+    users.save("admin", "a new long password", "admin")
     r = b.get("/admin/devices", base_url="https://localhost", environ_overrides=LAN)
     check("changing a password ends that user's other sessions", r.status_code == 302 and "/login" in r.headers["Location"])
-    shared.WEB.pop("server").stop()                     # as Service.stop() does when the app quits
+    web.stop()                     # as Service.stop() does when the app quits
 
 
 def test_csv_formulas(check):
