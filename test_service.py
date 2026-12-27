@@ -162,6 +162,16 @@ class WindowsService(unittest.TestCase):
             self.assertEqual(shown.called, said)
 
 
+class SetupStartsTheProgram(unittest.TestCase):
+    def test_with_the_rights_it_needs(self):
+        """The program needs Administrator rights. A "postinstall" line runs without them unless it says otherwise (error 740)."""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "installer.iss"), encoding="utf-8") as f:
+            lines = [x for x in f if x.startswith("Filename:") and "{#ExeName}" in x and "postinstall" in x]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertIn("runascurrentuser", line)
+
+
 class Certificate(unittest.TestCase):
     def test_no_new_certificate_from_outside_while_the_web_page_service_runs(self):
         """SYSTEM or an administrator must not write into a folder that the web page's account can change."""

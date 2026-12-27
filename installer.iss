@@ -77,8 +77,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""N
 ; The mailbox page of 4.x is gone, so its rule goes too, whatever was chosen.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor mailbox page"""; Flags: runhidden
 
-; Offer to start it at the end.
-Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent; Check: not WizardIsTaskSelected('service')
+; Offer to start it at the end. runascurrentuser: with the Administrator rights of the setup, which the program needs.
+Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent runascurrentuser; Check: not WizardIsTaskSelected('service')
 
 [UninstallRun]
 Filename: "{sys}\net.exe"; Parameters: "stop {#WebServiceName}"; Flags: runhidden; RunOnceId: "StopWebService"
