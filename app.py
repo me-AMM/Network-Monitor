@@ -19,7 +19,7 @@ import argparse, os, platform, queue, signal, sys, time
 if platform.system() != "Windows":
     sys.exit("Network Monitor runs on Windows only.")
 
-import data_dir, events, local_mail, mailer, monitor, scanner, settings, shared      # noqa: E402
+import data_dir, events, keystore, local_mail, mailer, monitor, scanner, settings, shared      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
 
 
@@ -39,6 +39,7 @@ def parse_args():
                    help="set the web page password for admin or viewer, or the mailbox page password, then exit")
     p.add_argument("--show-fingerprint", action="store_true", help="print the HTTPS certificate fingerprint, then exit")
     p.add_argument("--new-certificate", action="store_true", help="make a new HTTPS certificate, then exit")
+    p.add_argument("--service", action="store_true", help=argparse.SUPPRESS)  # started by Windows only (winservice.py)
     p.add_argument("--check-build", metavar="FILE", help=argparse.SUPPRESS)   # used by build.bat only
     p.add_argument("--prepare-data", metavar="FILE", help=argparse.SUPPRESS)  # used by the setup only
     return p.parse_args()
@@ -65,6 +66,7 @@ def check_build(out_file):
         ("mail server (aiosmtpd)", lambda d: __import__("aiosmtpd.controller")),
         ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
         ("tray icon (pystray)", lambda d: __import__("pystray._win32")),
+        ("Windows service (pywin32)", lambda d: (__import__("winservice"), __import__("win32timezone"))),
         ("window (customtkinter)", lambda d: __import__("customtkinter")),
         ("built-in rules", lambda d: __import__("rules").check_built_in()),
     ]
@@ -96,8 +98,21 @@ def take_lock():
     return True
 
 
+def service_is_running():
+    try:
+        import winservice
+        return winservice.is_running()
+    except ImportError:
+        return False
+
+
 def already_running_message(headless):
-    if headless:
+    if service_is_running():
+        text = ("Network Monitor already runs as a Windows service. Use its web page: "
+                f"https://localhost:{settings.load()['web_port']}\n\nThe window cannot open at the same time. To use it, stop the "
+                "service \"Network Monitor\" in services.msc, and start the service again afterwards.")
+        say(text) if headless else show_message(text)
+    elif headless:
         say("Network Monitor is already running for this folder. Stop that copy first.")
     else:
         show_message("Network Monitor is already running.\nOpen it from the tray icon next to the clock.")
@@ -125,7 +140,10 @@ def prepare_for_setup(out_file):
             code, text = 1, ("These old files could not be deleted, so other Windows users can still read them: "
                              + ", ".join(moved["still_readable"]))
         else:
+            events.load_key(data_dir.DATA_DIR)          # the service cannot read it from this person's Credential Manager
             code, text = 0, data_dir.ADVICE if moved else ""
+    except keystore.KeyMissing as e:
+        code, text = 1, str(e)
     except AlreadyRunning:
         code, text = 1, "Network Monitor is still running. Quit it (tray icon > Quit) and run the setup again."
     except OSError as e:
@@ -175,6 +193,42 @@ def report_data_folder(svc):
                                      + ", ".join(moved["still_readable"])))
     if data_dir.INSTALLED and not data_dir.is_private(data_dir.DATA_DIR):
         svc.events.put(("alert", f"{data_dir.DATA_DIR} could not be protected. Other Windows users may be able to read it."))
+
+
+def open_log():
+    """Opens the tamper-evident log (NM-SEC-04), after the lock. Raises KeyMissing."""
+    problems = events.init(monitor.DATA_DIR, monitor.get_all_incidents)
+    if problems:
+        say(f"The tamper-evident log had a problem and a new one was started: {problems[0]}")
+        monitor.create_incident("Network Monitor", "127.0.0.1", monitor.now(),
+                                f"The log file was damaged and kept aside as evidence. {problems[0]}",
+                                "Log integrity problem", "High", found_by="Check")
+
+
+def run_service(stopping):
+    """The engine without a window or a terminal, until stopping is set. Windows runs this (winservice.py)."""
+    data_dir.prepare()
+    cfg = settings.load()
+    if not take_lock():
+        raise AlreadyRunning(monitor.DATA_DIR)
+    open_log()
+    import service
+    svc = service.Service(cfg)
+
+    def on_event(kind, *data):
+        if kind == "alert":                 # nobody sees a popup, so it goes to monitor_log.txt
+            monitor.log_text(f"{monitor.now()} | service | {data[0]}")
+
+    svc.listeners.append(on_event)
+    report_data_folder(svc)
+    try:
+        svc.start()
+        if shared.WEB["error"]:
+            on_event("alert", shared.WEB["error"])
+        while not stopping.wait(0.25):
+            svc.pump()
+    finally:
+        svc.stop()
 
 
 def run_headless(svc, allow_scans):
@@ -282,6 +336,9 @@ def main():
         return check_build(args.check_build)
     if args.prepare_data:
         return prepare_for_setup(args.prepare_data)
+    if args.service:
+        import winservice
+        return winservice.host()
     try:                                    # before anything reads or writes a file
         data_dir.prepare()
     except AlreadyRunning:
@@ -313,12 +370,11 @@ def main():
     if not take_lock():                     # one running copy per folder (security task NM-SEC-01)
         already_running_message(headless)
         return 3
-    integrity_problems = events.init(monitor.DATA_DIR, monitor.get_all_incidents)   # NM-SEC-04, after the lock
-    if integrity_problems:
-        say(f"The tamper-evident log had a problem and a new one was started: {integrity_problems[0]}")
-        monitor.create_incident("Network Monitor", "127.0.0.1", monitor.now(),
-                                f"The log file was damaged and kept aside as evidence. {integrity_problems[0]}",
-                                "Log integrity problem", "High", found_by="Check")
+    try:
+        open_log()
+    except keystore.KeyMissing as e:
+        say(str(e)) if headless else show_message(str(e))
+        return 6
 
     import service
     if not headless:

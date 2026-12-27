@@ -6,3 +6,4 @@ keyring
 pystray
 pillow
 aiosmtpd
+pywin32

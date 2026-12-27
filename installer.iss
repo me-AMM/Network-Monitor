@@ -24,6 +24,7 @@
 #define AppPublisher "Project 76"
 #define ExeName "NetworkMonitor.exe"
 #define TaskName "Network Monitor"
+#define ServiceName "NetworkMonitor"
 
 [Setup]
 AppId={{8F3A9C2E-5B7D-4E1A-9C6F-2D4B8E0A1F37}
@@ -48,7 +49,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: "startup"; Description: "Start Network Monitor in the tray when I log in (no prompt)"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "service"; Description: "Start monitoring when this PC starts, before anyone signs in (Windows service). You then use the web page; the window cannot open while it runs"; GroupDescription: "Startup:"; Flags: unchecked
 Name: "firewall"; Description: "Open the web page (1717) and mailbox page (1725) ports for my local network"; GroupDescription: "Network:"
 
 [InstallDelete]
@@ -75,9 +76,11 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Network Monitor mailbox page"" dir=in action=allow protocol=TCP localport=1725 remoteip=localsubnet profile=any"; Flags: runhidden; Tasks: firewall
 
 ; Offer to start it at the end.
-Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent; Check: not WizardIsTaskSelected('service')
 
 [UninstallRun]
+Filename: "{sys}\net.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden; RunOnceId: "StopService"
+Filename: "{sys}\sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden; RunOnceId: "DelService"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor web page"""; Flags: runhidden; RunOnceId: "DelWebRule"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor mailbox page"""; Flags: runhidden; RunOnceId: "DelMailRule"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#TaskName}"" /F"; Flags: runhidden; RunOnceId: "DelLogonTask"
@@ -151,7 +154,7 @@ end;
 
 { Makes the private data folder and moves the files of version 4.2.0 and older into it. The program does the work
   (data_dir.py) and writes one message: what to do next, or what went wrong. }
-procedure PrepareData;
+function PrepareData: Boolean;
 var
   ResultFile: String;
   Text: AnsiString;
@@ -166,27 +169,51 @@ begin
   else if not Ok then
     SuppressibleMsgBox('WARNING: the private data folder is not ready. ' + String(Text) + #13#10#13#10 +
                        'Start Network Monitor to try again.', mbError, MB_OK, IDOK);
+  Result := Ok;
 end;
 
-{ Starts the app hidden in the tray at logon, as Administrator without a prompt. Windows blocks programs that
-  need Administrator rights in the Startup folder, so this is a scheduled task (like autostart.bat), with no
-  3-day time limit and no stop on battery power. }
-function RegisterLogonTask: Boolean;
+{ The Windows service runs the program as SYSTEM, because nmap needs full network access. "delayed-auto" starts it about
+  two minutes after Windows, when the network is ready: otherwise every device would look switched off. Windows starts it
+  again one minute after a crash. The path is in quotes, so Windows cannot run another program such as C:\Program.exe. }
+function RegisterService: Boolean;
 var
-  Exe, App, Ps: String;
+  Sc, Settings: String;
 begin
-  Exe := ExpandConstant('{app}\{#ExeName}');
-  App := ExpandConstant('{app}');
-  Ps := '-NoProfile -ExecutionPolicy Bypass -Command "' +
-        '$a = New-ScheduledTaskAction -Execute ''' + Exe + ''' -Argument ''--tray'' -WorkingDirectory ''' + App + '''; ' +
-        '$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; ' +
-        '$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew; ' +
-        '$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest; ' +
-        'Register-ScheduledTask -TaskName ''{#TaskName}'' -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null"';
-  Result := RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Ps);
+  Sc := ExpandConstant('{sys}\sc.exe');
+  Settings := ' {#ServiceName} binPath= "\"' + ExpandConstant('{app}\{#ExeName}') + '\" --service" start= delayed-auto ' +
+              'obj= LocalSystem DisplayName= "{#AppName}"';
+  Result := RunHidden(Sc, 'create' + Settings) or RunHidden(Sc, 'config' + Settings);
+  if not Result then
+    Exit;
+  RunHidden(Sc, 'description {#ServiceName} "Pings and scans your devices and serves the Network Monitor web page."');
+  RunHidden(Sc, 'failure {#ServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/60000');
+  { The service replaces the task that older versions made to start the window at logon. }
+  RunHidden(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "{#TaskName}" /F');
+  Result := RunHidden(ExpandConstant('{sys}\net.exe'), 'start {#ServiceName}');
+end;
+
+{ Both do nothing when there is no service. }
+procedure StopService;
+begin
+  RunHidden(ExpandConstant('{sys}\net.exe'), 'stop {#ServiceName}');
+end;
+
+procedure RemoveService;
+begin
+  StopService;
+  RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#ServiceName}');
+end;
+
+{ Before any file is replaced: a running service keeps the old files open. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopService;
+  Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  DataReady: Boolean;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -196,11 +223,16 @@ begin
              '  icacls "' + ExpandConstant('{app}') + '" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" ' +
              '"*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"' + #13#10 +
              'Do not run icacls /reset on the data folder: that would let every user read it.', mbError, MB_OK);
-    PrepareData;
-    if WizardIsTaskSelected('startup') and not RegisterLogonTask then
-      MsgBox('Network Monitor could not be set to start at logon. Create a scheduled task "At log on, Run with ' +
-             'highest privileges" for ' + ExpandConstant('{app}\{#ExeName}') + ' --tray yourself.', mbInformation, MB_OK);
+    DataReady := PrepareData;
     if not NmapInstalled then
       OfferNmap;
+    if not WizardIsTaskSelected('service') then
+      RemoveService
+    else if not DataReady then
+      MsgBox('The Windows service was not set up, because the data folder is not ready. Solve the problem of the message ' +
+             'before, then run this setup again.', mbError, MB_OK)
+    else if not RegisterService then
+      MsgBox('The Windows service could not be set up or started. Nothing is monitored yet. Restart the PC and run this ' +
+             'setup again, or open Network Monitor as a window.', mbError, MB_OK);
   end;
 end;

@@ -2,7 +2,7 @@
 Uses a made-up 4.2.0 installation in a temporary folder. It never changes permissions: the icacls commands are
 only recorded here. The real permissions must be checked on a real installation (docs/EXPLAIN.md, manual tests)."""
 import testenv                                                      # first: keeps the tests away from real data
-import hashlib, importlib, os, re, shutil, tempfile, unittest
+import hashlib, importlib, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 import monitor, web
@@ -161,6 +161,22 @@ class Migration(unittest.TestCase):
         data_dir.prepare(self.program, self.data, installed=False)
         self.assertTrue(os.path.exists(os.path.join(self.program, "rules.csv")))
         self.assertEqual(self.icacls, [])
+
+
+class TestFolder(unittest.TestCase):
+    def test_a_run_with_its_own_data_folder_takes_nothing_from_the_program_folder(self):
+        """A test once moved the developer's own files into its temporary folder and deleted them with it. This runs in a
+        copy of the program, so it is safe even when it fails."""
+        with tempfile.TemporaryDirectory() as copy, tempfile.TemporaryDirectory() as data:
+            for name in ("data_dir.py", "single_instance.py"):
+                shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), copy)
+            for name in ("secret.key", "devices.csv"):
+                with open(os.path.join(copy, name), "w") as f:
+                    f.write("mine")
+            subprocess.run([sys.executable, "-c", "import data_dir; data_dir.prepare()"], cwd=copy, check=True,
+                           env=dict(os.environ, NETMON_DATA_DIR=data))
+            self.assertEqual([n for n in ("secret.key", "devices.csv") if not os.path.exists(os.path.join(copy, n))], [])
+            self.assertEqual(os.listdir(data), [])
 
 
 class Private(unittest.TestCase):

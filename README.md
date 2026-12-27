@@ -25,7 +25,7 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
   - Secure, HttpOnly, SameSite cookies, with session timeouts
   - Two-step admin sign-in: after the password, a one-time 6-digit code is sent to the local mailbox (single use, 5 minutes, same address only, newest code only, lockout after 5 wrong tries)
   - CSV formula-injection protection
-  - Tamper-evident, HMAC-chained audit journal, with the key in Windows Credential Manager (or in an admin-only file when that cannot be used). It shows changes made outside the app; it cannot stop an administrator who has the key
+  - Tamper-evident, HMAC-chained audit journal, with the key in the admin-only `data` folder. It shows changes made outside the app; it cannot stop an administrator who has the key
 
 ## Install (end users)
 

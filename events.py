@@ -44,13 +44,19 @@ def _import_rows(rows, why):
     JOURNAL.append_many(items)
 
 
+def load_key(base_dir):
+    """Finds the key and puts it into the data folder. The setup calls this too, as the person who used the app."""
+    folder = journal_dir(base_dir)
+    return keystore.load_journal_key(os.path.join(folder, "journal.key"), os.path.join(folder, "events.jsonl"))
+
+
 def init(base_dir, rows_fn):
     """Opens the journal (or starts it). rows_fn() returns the current incident rows (CSV + archive).
     Returns the problems found while opening it ([] = fine)."""
     global JOURNAL
     folder = journal_dir(base_dir)
     os.makedirs(folder, exist_ok=True)
-    key = keystore.load_journal_key(os.path.join(folder, "journal.key"))
+    key = load_key(base_dir)
     path = os.path.join(folder, "events.jsonl")
     first = not os.path.exists(path)
     JOURNAL, problems = open_journal.open_journal(path, key)

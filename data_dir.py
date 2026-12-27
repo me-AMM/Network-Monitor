@@ -15,7 +15,8 @@ from single_instance import SingleInstance
 INSTALLED = bool(getattr(sys, "frozen", False))        # True in NetworkMonitor.exe, False when run from source
 PROGRAM_DIR = os.path.dirname(sys.executable if INSTALLED else os.path.abspath(__file__))
 DATA_DIR = os.path.join(PROGRAM_DIR, "data")
-if not INSTALLED and os.environ.get("NETMON_DATA_DIR"):      # for the tests; the installed program ignores it
+OWN_FOLDER = not INSTALLED and bool(os.environ.get("NETMON_DATA_DIR"))      # for the tests; the installed program ignores it
+if OWN_FOLDER:
     DATA_DIR = os.environ["NETMON_DATA_DIR"]
 
 # What versions up to 4.2.0 wrote next to the program.
@@ -134,7 +135,7 @@ def _migrate(program, data, files, keys):
     return {"files": len(files), "keys_replaced": len(keys), "kept_separately": kept, "still_readable": left}
 
 
-def prepare(program=PROGRAM_DIR, data=DATA_DIR, installed=INSTALLED):
+def prepare(program=None, data=DATA_DIR, installed=INSTALLED):
     """Makes the data folder, makes it private and moves older files into it. Returns what was moved, or None.
     Raises AlreadyRunning while another copy runs, and OSError when it could not be done (nothing is lost then)."""
     os.makedirs(data, exist_ok=True)
@@ -142,6 +143,10 @@ def prepare(program=PROGRAM_DIR, data=DATA_DIR, installed=INSTALLED):
         raise OSError(f"{data} is a link to another place. Delete the link and start again.")
     if installed and not is_private(data):
         protect(data)                                  # before anything is written into it
+    if program is None:
+        if OWN_FOLDER:                                 # a test: the files next to the program are not its files
+            return None
+        program = PROGRAM_DIR
     files = _old_files(program, installed)
     keys = [n for n in OLD_KEYS if os.path.isfile(os.path.join(program, n))]
     if not files and not keys:
