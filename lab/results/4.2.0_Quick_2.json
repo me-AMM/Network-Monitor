@@ -1,0 +1,386 @@
+{
+ "kind": "Quick",
+ "seconds": 47.2,
+ "scans": [
+  {
+   "device": "old-router",
+   "status": "ok",
+   "seconds": 46.7,
+   "findings": [
+    {
+     "port": 21,
+     "title": "FTP (file transfer)",
+     "meaning": "Old file transfer service that sends passwords without protection.",
+     "risk": "High",
+     "action": "Turn it off, or switch to SFTP, which is encrypted.",
+     "opens_incident": true,
+     "known": true
+    },
+    {
+     "port": 23,
+     "title": "Telnet (remote login)",
+     "meaning": "Remote login that sends passwords without protection. Anyone on the network can read them.",
+     "risk": "High",
+     "action": "Turn Telnet off and use SSH instead.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 21,
+     "protocol": "tcp",
+     "service": "ftp",
+     "product": "vsftpd",
+     "version": "3.0.5"
+    },
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "service": "telnet",
+     "product": "",
+     "version": ""
+    }
+   ]
+  },
+  {
+   "device": "cache",
+   "status": "host_down",
+   "seconds": 0.7,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "memcached",
+   "status": "host_down",
+   "seconds": 0.7,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "iot",
+   "status": "host_down",
+   "seconds": 0.6,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "backup",
+   "status": "ok",
+   "seconds": 0.7,
+   "findings": [
+    {
+     "port": 873,
+     "title": "rsync (file copy)",
+     "meaning": "File copy service that is sometimes open to everyone.",
+     "risk": "Medium",
+     "action": "Require a password or turn it off.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 873,
+     "protocol": "tcp",
+     "service": "rsync",
+     "product": "",
+     "version": ""
+    }
+   ]
+  },
+  {
+   "device": "switch",
+   "status": "host_down",
+   "seconds": 0.7,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "odd-ports",
+   "status": "ok",
+   "seconds": 46.6,
+   "findings": [
+    {
+     "port": 8000,
+     "title": "Web page (port 8000)",
+     "meaning": "A web page or web app on an alternative port.",
+     "risk": "Low",
+     "action": "Check that it is meant to be running.",
+     "opens_incident": false,
+     "known": true
+    },
+    {
+     "port": 8081,
+     "title": "Web page (port 8081)",
+     "meaning": "A web page or admin page on an alternative port.",
+     "risk": "Low",
+     "action": "Check that it needs a password.",
+     "opens_incident": false,
+     "known": true
+    },
+    {
+     "port": 8888,
+     "title": "Web page (port 8888)",
+     "meaning": "A web page or tool on an alternative port.",
+     "risk": "Low",
+     "action": "Check that it is meant to be running.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 8000,
+     "protocol": "tcp",
+     "service": "telnet",
+     "product": "",
+     "version": ""
+    },
+    {
+     "port": 8081,
+     "protocol": "tcp",
+     "service": "redis",
+     "product": "Redis key-value store",
+     "version": ""
+    },
+    {
+     "port": 8888,
+     "protocol": "tcp",
+     "service": "ftp",
+     "product": "vsftpd",
+     "version": "3.0.5"
+    }
+   ]
+  },
+  {
+   "device": "hidden",
+   "status": "host_down",
+   "seconds": 0.6,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "old-web",
+   "status": "ok",
+   "seconds": 6.6,
+   "findings": [
+    {
+     "port": 80,
+     "title": "Web page (unencrypted)",
+     "meaning": "The device has a web page that is not encrypted. Often its admin page.",
+     "risk": "Low",
+     "action": "Use the encrypted (HTTPS) page if one exists.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 80,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "Apache httpd",
+     "version": "2.4.49"
+    }
+   ]
+  },
+  {
+   "device": "new-web",
+   "status": "ok",
+   "seconds": 6.6,
+   "findings": [
+    {
+     "port": 80,
+     "title": "Web page (unencrypted)",
+     "meaning": "The device has a web page that is not encrypted. Often its admin page.",
+     "risk": "Low",
+     "action": "Use the encrypted (HTTPS) page if one exists.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 80,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "Apache httpd",
+     "version": "2.4.72"
+    }
+   ]
+  },
+  {
+   "device": "web-on-23",
+   "status": "ok",
+   "seconds": 11.6,
+   "findings": [
+    {
+     "port": 23,
+     "title": "Telnet (remote login)",
+     "meaning": "Remote login that sends passwords without protection. Anyone on the network can read them.",
+     "risk": "High",
+     "action": "Turn Telnet off and use SSH instead.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "nginx",
+     "version": "1.30.9"
+    }
+   ]
+  },
+  {
+   "device": "web-on-9200",
+   "status": "host_down",
+   "seconds": 0.5,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "ssh",
+   "status": "ok",
+   "seconds": 0.5,
+   "findings": [
+    {
+     "port": 22,
+     "title": "SSH (secure remote login)",
+     "meaning": "Encrypted remote login. Normal on servers and network equipment.",
+     "risk": "Low",
+     "action": "Make sure it needs a strong password or key.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 22,
+     "protocol": "tcp",
+     "service": "ssh",
+     "product": "OpenSSH",
+     "version": "10.0p2 Debian 7+deb13u4"
+    }
+   ]
+  },
+  {
+   "device": "closed",
+   "status": "host_down",
+   "seconds": 0.5,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "firewalled",
+   "status": "host_down",
+   "seconds": 5.5,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "silent-23",
+   "status": "ok",
+   "seconds": 31.6,
+   "findings": [
+    {
+     "port": 23,
+     "title": "Telnet (remote login)",
+     "meaning": "Remote login that sends passwords without protection. Anyone on the network can read them.",
+     "risk": "High",
+     "action": "Turn Telnet off and use SSH instead.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "service": "telnet",
+     "product": "",
+     "version": ""
+    }
+   ]
+  }
+ ],
+ "open": [
+  {
+   "incident_id": "INC-20261227203248875620",
+   "device_name": "backup",
+   "ip_address": "172.30.76.15",
+   "incident_type": "Risky service open (port 873)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 20:32:48",
+   "resolved_at": "",
+   "details": "rsync (file copy): File copy service that is sometimes open to everyone.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227203300492816",
+   "device_name": "web-on-23",
+   "ip_address": "172.30.76.33",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 20:33:00",
+   "resolved_at": "",
+   "details": "Telnet (remote login): Remote login that sends passwords without protection. Anyone on the network can read them.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227203327063524",
+   "device_name": "silent-23",
+   "ip_address": "172.30.76.38",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 20:33:27",
+   "resolved_at": "",
+   "details": "Telnet (remote login): Remote login that sends passwords without protection. Anyone on the network can read them.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227203334887474",
+   "device_name": "old-router",
+   "ip_address": "172.30.76.11",
+   "incident_type": "Risky service open (port 21)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 20:33:34",
+   "resolved_at": "",
+   "details": "FTP (file transfer): Old file transfer service that sends passwords without protection.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227203334887846",
+   "device_name": "old-router",
+   "ip_address": "172.30.76.11",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 20:33:34",
+   "resolved_at": "",
+   "details": "Telnet (remote login): Remote login that sends passwords without protection. Anyone on the network can read them.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227203411049920",
+   "device_name": "web-on-9200",
+   "ip_address": "172.30.76.34",
+   "incident_type": "Risky service open (port 9200)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 20:34:11",
+   "resolved_at": "",
+   "details": "Elasticsearch database: Often open without a password and can leak all its data.",
+   "found_by": "Deep"
+  }
+ ],
+ "opened": [],
+ "closed": []
+}

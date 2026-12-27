@@ -1,16 +1,19 @@
-"""Compares version 4.2.0 with this one in the lab, 3 rounds each, against lab/expected.csv.
+"""Compares the versions of the program in the lab, 3 rounds each, against lab/expected.csv.
 
     docker compose -f lab/compose.yaml up -d --build
-    python lab/measure.py                 (or: check = only look whether the lab is right, report = only count again)
+    python lab/measure.py                 measures every version (about 40 minutes)
+    python lab/measure.py fixed           only this version. The results of the others stay as they are
+    python lab/measure.py check           only looks whether the lab is right
+    python lab/measure.py report          only counts the saved results again
 
-Raw results go to lab/results/, the tables to docs/LAB_RESULTS.md.
+The raw results are in lab/results/. docs/LAB_RESULTS.md explains them.
 """
-import csv, glob, io, json, os, re, shutil, statistics, subprocess, sys, tarfile, tempfile
+import csv, io, json, os, re, shutil, statistics, subprocess, sys, tarfile, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO, OUT = os.path.dirname(HERE), os.path.join(HERE, "results")
-V420 = "146dd7767f979b03ec7bd8ba5df8e960db31018b"
-VERSIONS = {"4.2.0": ["Quick", "Deep"], "new": ["Quick", "UDP", "Deep"]}
+COMMITS = {"4.2.0": "146dd7767f979b03ec7bd8ba5df8e960db31018b", "4.3.0": "0a1fcaec1bd867c45bc43eb6333090425c558a65"}
+VERSIONS = {"4.2.0": ["Quick", "Deep"], "4.3.0": ["Quick", "UDP", "Deep"], "fixed": ["Quick", "UDP", "Deep"]}      # fixed = the files here
 ROUNDS = 3
 with open(os.path.join(HERE, "expected.csv"), encoding="utf-8") as f:
     EXPECTED = list(csv.DictReader(f))
@@ -50,19 +53,19 @@ def check_lab():
     return not problems
 
 
-def measure():
+def measure(only):
     work = tempfile.mkdtemp(prefix="netmon_lab_")
-    old = os.path.join(work, "program-4.2.0")
-    source = subprocess.run(["git", "-C", REPO, "archive", V420], capture_output=True, check=True).stdout
-    tarfile.open(fileobj=io.BytesIO(source)).extractall(old, filter="data")
+    program = {"fixed": REPO}
+    for version in set(only) & set(COMMITS):
+        program[version] = os.path.join(work, "program-" + version)
+        source = subprocess.run(["git", "-C", REPO, "archive", COMMITS[version]], capture_output=True, check=True).stdout
+        tarfile.open(fileobj=io.BytesIO(source)).extractall(program[version], filter="data")
     os.makedirs(OUT, exist_ok=True)
-    for f in glob.glob(os.path.join(OUT, "*.json")):
-        os.remove(f)
     for n in range(1, ROUNDS + 1):
-        for version, kinds in list(VERSIONS.items())[::1 if n % 2 else -1]:       # take turns in going first
-            for kind in kinds:
+        for version in only[::1 if n % 2 else -1]:                  # take turns in going first
+            for kind in VERSIONS[version]:
                 target = os.path.join(OUT, f"{version}_{kind}_{n}.json")
-                subprocess.run([sys.executable, os.path.join(HERE, "judge.py"), old if version == "4.2.0" else REPO,
+                subprocess.run([sys.executable, os.path.join(HERE, "judge.py"), program[version],
                                 os.path.join(work, "data-" + version), kind, target], check=True)
                 print("done:", os.path.basename(target), flush=True)
     shutil.rmtree(work, ignore_errors=True)
@@ -109,6 +112,8 @@ def report():
     lines = []
     for version, kinds in VERSIONS.items():
         for kind in kinds:
+            if not os.path.exists(os.path.join(OUT, f"{version}_{kind}_{ROUNDS}.json")):
+                continue
             rounds = [judge(version, kind, n) for n in range(1, ROUNDS + 1)]
             lines.append(f"\n### {version}, {kind} scan\n")
             for key in ("found", "wrong name", "missed", "false alarm", "unclear", "cve", "wrong cve"):
@@ -130,5 +135,5 @@ if __name__ == "__main__":
             raise SystemExit(1)
         if sys.argv[1:] == ["check"]:
             raise SystemExit(0)
-        measure()
+        measure([v for v in VERSIONS if v in sys.argv[1:]] or list(VERSIONS))
     report()
