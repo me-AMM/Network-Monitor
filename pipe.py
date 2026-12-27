@@ -12,7 +12,7 @@ import pywintypes, win32file, win32pipe, win32security, winerror
 from data_dir import WEB_ACCOUNT
 
 NAME = r"\\.\pipe\NetworkMonitorEngine"
-MAX_REQUEST, MAX_ANSWER = 1024 * 1024, 64 * 1024 * 1024
+MAX_REQUEST, MAX_ANSWER = 8 * 1024 * 1024, 64 * 1024 * 1024
 CONNECTIONS = 8                                # as many as the web page has threads
 _USE = 0x12019B                                # read and write, but not FILE_CREATE_PIPE_INSTANCE (0x4)
 _PIPE_REJECT_REMOTE_CLIENTS, _FIRST_INSTANCE = 0x8, 0x80000

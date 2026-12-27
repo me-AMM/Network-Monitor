@@ -9,7 +9,7 @@ Two roles: viewer (device up or down) and admin."""
 import hmac, os, secrets, sys
 from datetime import datetime
 from functools import wraps
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from flask import Flask, Response, g, redirect, render_template_string, request, send_file, session
 
@@ -22,7 +22,7 @@ ASSETS = ("web_css", "logo", "favicon")
 
 app = Flask(__name__)
 app.secret_key = secrets.token_bytes(32)                         # new at every start: then everybody signs in again
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=64 * 1024,
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=2 * 1024 * 1024,
                   PERMANENT_SESSION_LIFETIME=8 * 3600)          # SESSION_COOKIE_SECURE is set in start() when HTTPS is on
 
 
@@ -73,7 +73,14 @@ def refused(e):
 def problem(e):
     if "user" not in g:                                  # not even the first question worked: no page without knowing the user
         return str(e), 503
-    return page("<h2>That did not work</h2><p>{{ text }}</p>", text=str(e)), 409
+    return page("""<h2>That did not work</h2><p style="white-space:pre-line">{{ text }}</p>
+<p><a class="btn" href="{{ back }}">Back</a></p>""", text=str(e), back=_page_before()), 409
+
+
+def _page_before():
+    """The page that sent the form, when it is one of ours."""
+    before = urlsplit(request.referrer or "")
+    return before.path if before.netloc == request.host and before.path.startswith("/") and not before.path.startswith("//") else "/"
 
 
 @app.errorhandler(OSError)
@@ -159,7 +166,7 @@ def page(body_template, tab="", refresh=False, **ctx):
     body = render_template_string(body_template, token=csrf(), **ctx)
     args = request.args.to_dict()
     args["auto"] = "1"                                      # marks the automatic refresh (not user activity)
-    return render_template_string(read_asset("layout.html"), body=body, tab=tab, refresh=refresh, user=g.user["user"],
+    return render_template_string(read_asset("layout.html"), body=body, note=session.pop("note", ""), tab=tab, refresh=refresh, user=g.user["user"],
                                   role=g.user["role"], token=csrf(), refresh_url=request.path + "?" + urlencode(args))
 
 
@@ -317,6 +324,8 @@ def about():
 def home():
     seen = ask("overview")
     rows, moves = seen["rows"], seen["moves"]
+    admin = g.user["role"] == "admin" and secure_enough()
+    now = ask("status") if admin else None
     counts = {k: sum(1 for r in rows if r["status"] == k) for k in LABELS}
     return page("""{% for m in moves %}<div class="card wide"><b>{{ m.name }}</b> stopped answering at {{ m.old_ip }}, but the same
 network card (MAC {{ m.mac }}) now answers at <b>{{ m.new_ip }}</b>. Use the new address? Only say yes if you expected this:
@@ -324,14 +333,25 @@ a MAC address can be copied.<form method="post" action="/admin/move" style="marg
 <input type="hidden" name="csrf" value="{{ token }}"><input type="hidden" name="name" value="{{ m.name }}">
 <input type="hidden" name="new_ip" value="{{ m.new_ip }}"><button class="pri" name="answer" value="yes">Use new address</button>
 <button name="answer" value="no">Keep old address</button></form></div>{% endfor %}
-<h2>Network devices</h2><div class="summary"><div class="metric"><span>Total devices</span><strong>{{ rows|length }}</strong></div><div class="metric online"><span>Reachable</span><strong>{{ c.reachable }}</strong></div><div class="metric offline"><span>No response</span><strong>{{ c.no_response }}</strong></div><div class="metric"><span>Not yet checked</span><strong>{{ c.not_checked }}</strong></div></div><div class="tbl"><table><tr><th>Device</th>
+{% if now and not now.consent %}<div class="card wide"><h3>Scanning is off</h3><p style="white-space:pre-line">{{ now.consent_text }}</p>
+<form method="post" action="/admin/allow-scans"><input type="hidden" name="csrf" value="{{ token }}">
+<label class="row"><input type="checkbox" class="tick" name="agree" value="yes"> I own these devices or have written permission to test them.</label>
+<button class="pri">Allow scanning</button></form></div>{% endif %}
+{% if now and not now.nmap %}<p class="err">nmap was not found on the monitoring PC, so nothing can be scanned. Get it from nmap.org.</p>{% endif %}
+{% if now and now.log_ok == false %}<p class="err">The tamper-evident log has a problem. <a href="/admin/log">Look at it</a>.</p>{% endif %}
+{% for m in (now.messages if now else []) %}<p class="{{ 'err' if m.error else 'mu' }}">{{ m.text }}</p>{% endfor %}
+<h2>Network devices</h2>{% if now %}<div class="bar-row"><form method="post" action="/admin/check"><input type="hidden" name="csrf" value="{{ token }}">
+<button {{ 'disabled' if now.paused }}>Check now</button></form><form method="post" action="/admin/pause"><input type="hidden" name="csrf" value="{{ token }}">
+<button name="paused" value="{{ 'no' if now.paused else 'yes' }}">{{ 'Resume' if now.paused else 'Pause' }}</button></form>
+<span class="mu">{% if now.paused %}<b class="High">Paused. Nothing is checked.</b>{% else %}Checked every {{ now.every }} seconds. Last: {{ now.last_round or 'not yet' }}{% endif %}</span></div>{% endif %}
+<div class="summary"><div class="metric"><span>Total devices</span><strong>{{ rows|length }}</strong></div><div class="metric online"><span>Reachable</span><strong>{{ c.reachable }}</strong></div><div class="metric offline"><span>No response</span><strong>{{ c.no_response }}</strong></div><div class="metric"><span>Not yet checked</span><strong>{{ c.not_checked }}</strong></div></div><div class="tbl"><table><tr><th>Device</th>
 {% if role=='admin' %}<th>IP address</th>{% endif %}<th>Status</th><th>Last check</th>{% if role=='admin' %}<th>Type</th><th>Scan risk</th><th>Last scan</th><th>Open incident</th>{% endif %}</tr>
 {% for r in rows %}<tr><td>{% if role=='admin' %}<a class="dev" href="/admin/device/{{ r.name|urlencode }}"><b>{{ r.name }}</b></a>{% else %}<b>{{ r.name }}</b>{% endif %}</td>{% if role=='admin' %}<td>{{ r.ip }}</td>{% endif %}
 <td><span class="pill {{ r.status }}">{{ labels[r.status] }}</span></td><td>{{ r.time }}</td>
 {% if role=='admin' %}<td>{{ r.type or '-' }}</td><td class="{{ r.risk }}">{{ r.risk or '-' }}</td><td>{{ r.scan or '-' }}</td>
 <td>{{ ('Since ' ~ r.since) if r.since else '-' }}</td>{% endif %}</tr>
 {% else %}<tr><td colspan="8" class="mu">No devices yet.</td></tr>{% endfor %}</table></div>""",
-                tab="home", refresh=True, rows=rows, c=counts, labels=LABELS, role="admin" if g.user["role"] == "admin" and secure_enough() else "viewer", moves=moves)
+                tab="home", refresh=True, rows=rows, c=counts, labels=LABELS, role="admin" if admin else "viewer", moves=moves, now=now)
 
 
 @app.route("/admin/move", methods=["POST"])
@@ -358,8 +378,15 @@ def devices():
             err = str(e)
     return page("""<h2>Edit devices</h2><p class="mu">One device per line: <b>name,ip</b>. Up to {{ max }} devices.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ token }}"><textarea name="devices">{{ text }}</textarea>
-<p class="err">{{ err }}</p><p class="okmsg">{{ msg }}</p><button class="pri">Save devices</button></form>""",
-                tab="dev", text=text, err=err, msg=msg, max=shared.MAX_DEVICES)
+<p class="err">{{ err }}</p><p class="okmsg">{{ msg }}</p><button class="pri">Save devices</button> <a class="btn" href="/admin/find">Find devices</a></form>
+<h2>Replace the whole list</h2><p class="mu">A copy of the list is saved before each of these.</p>
+<div class="card wide"><form method="post" action="/admin/devices/upload" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ token }}">
+<label for="file">A CSV file. Its first line must be: device_name,ip_address</label><input id="file" type="file" name="file" accept=".csv"><button>Upload and replace</button></form></div>
+{% if saved %}<div class="card wide"><form method="post" action="/admin/devices/restore"><input type="hidden" name="csrf" value="{{ token }}">
+<label for="name">A saved copy</label><select id="name" name="name">{% for s in saved %}<option>{{ s }}</option>{% endfor %}</select> <button>Put back</button></form></div>{% endif %}
+<div class="card wide"><form method="post" action="/admin/devices/empty"><input type="hidden" name="csrf" value="{{ token }}">
+<label class="row"><input type="checkbox" class="tick" name="agree" value="yes"> Remove all devices. Nothing is monitored then.</label><button>Empty the list</button></form></div>""",
+                tab="dev", saved=ask("saved_device_lists"), text=text, err=err, msg=msg, max=shared.MAX_DEVICES)
 
 
 DASH_MACROS = """{% macro chart(d, title) %}<div class="panel"><h3>{{ title }}</h3><div class="plot">{% for c in d.chart %}<div class="col" title="{{ c.full }}: {{ c.count }}">\
@@ -445,14 +472,20 @@ SCAN_MACRO = """{% macro finding(f) %}<p><span class="{{ f.risk }}">{{ f.risk }}
 def scans():
     rows, found = ask("overview")["rows"], ask("scan_results")
     results = {r["name"]: found["scans"].get(r["name"]) or {} for r in rows}
-    return page(SCAN_MACRO + """<h2>Scan details</h2><p class="mu">Quick scans run every 30 minutes, UDP scans once a day. Deep scans are started
-from the desktop app. Risks come from {{ covered }} known risky services and ports covered.</p>
+    return page(SCAN_MACRO + """<h2>Scan details</h2><p class="mu">Quick scans run every 30 minutes, UDP scans once a day. A deep scan looks at more ports
+and at the operating system. {{ covered }} known risky services and ports are covered.</p>
+<form method="post" action="/admin/deep-scan"><input type="hidden" name="csrf" value="{{ token }}"><button>Deep scan all devices</button></form><br>
 {% for r in rows %}{% set s = results[r.name].shown %}<div class="card wide"><b>{{ r.name }}</b> <span class="mu">{{ r.ip }}</span>
 {% if r.scan.startswith('Scanning') %} <span class="mu">({{ r.scan }})</span>{% endif %}
 {% if not s %}<p class="mu">Not scanned yet.</p>{% else %}{{ result(s, 8) }}
 {% set o = results[r.name].other %}{% if o %}<details><summary>Show the older {{ o.scan_type|lower }} scan ({{ age(o.scan.scanned_at) }})</summary>
 {{ result(o, 8) }}</details>{% endif %}{% endif %}
-{% if results[r.name].udp %}<hr><b>UDP</b>{{ result(results[r.name].udp, 8) }}{% endif %}</div>{% endfor %}""",
+{% if results[r.name].udp %}<hr><b>UDP</b>{{ result(results[r.name].udp, 8) }}{% endif %}
+<div class="bar-row"><form method="post" action="/admin/deep-scan"><input type="hidden" name="csrf" value="{{ token }}">
+<input type="hidden" name="name" value="{{ r.name }}"><button>Deep scan</button></form>
+{% for x in [s, results[r.name].udp] if x and x.scan.status == 'ok' %}<form method="post" action="/admin/accept"><input type="hidden" name="csrf" value="{{ token }}">
+<input type="hidden" name="name" value="{{ r.name }}"><input type="hidden" name="kind" value="{{ x.scan_type }}">
+<button title="Closes the incidents about changes. Risky services stay open.">Accept the {{ x.scan_type }} scan as normal</button></form>{% endfor %}</div></div>{% endfor %}""",
                 tab="scans", rows=rows, results=results, age=shared.age_text, covered=found["covered"])
 
 
@@ -512,6 +545,7 @@ def start(cfg):
 
 
 def stop():
+    """Stops the web page. The addresses and pages stay ready for the next start()."""
     server = shared.WEB.pop("server", None)              # cheroot's worker threads would keep the program alive
     if server is not None:
         try:
@@ -519,3 +553,6 @@ def stop():
         except Exception:
             pass
     shared.WEB["port"] = None
+
+
+import web_admin      # noqa: E402,F401  (last: it adds its pages to the app above)

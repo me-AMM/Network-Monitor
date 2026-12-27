@@ -26,14 +26,16 @@ def run(stopping, say=lambda text: None):
     said = None
     while not stopping.is_set():
         cfg = _settings()
+        certificate = web.certificate_fingerprint()
         if cfg:
             web.start(cfg)
+            certificate = web.certificate_fingerprint()
             if not web.shared.WEB["port"] and web.shared.WEB["error"] != said:
                 said = web.shared.WEB["error"]
                 say(said)
         while not stopping.wait(CHECK_EVERY if cfg else 1):
             new = _settings()
-            if new and (new != cfg or not web.shared.WEB["port"]):
+            if new and (new != cfg or not web.shared.WEB["port"] or web.certificate_fingerprint() != certificate):
                 break
         web.stop()
 

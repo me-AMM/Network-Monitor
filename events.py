@@ -121,15 +121,15 @@ def check_anchor(anchor):
         return integrity_check.check_anchor(integrity_check.read_entries(JOURNAL.path), anchor)
 
 
-def accept_current(rows_fn, actor, problems):
+def accept_current(rows_fn, actor, source, problems):
     """An admin checked the differences and accepts the incident files as they are now."""
     if JOURNAL is None:
         return
-    audit("INTEGRITY_ACCEPTED", actor, "desktop", result="ok", problems=problems[:50])
+    audit("INTEGRITY_ACCEPTED", actor, source, result="ok", problems=problems[:50])
     rows = rows_fn()
     with _lock:
         known = integrity_check.rebuild_incidents(integrity_check.read_entries(JOURNAL.path))
     gone = sorted(set(known) - {r["incident_id"] for r in rows})
-    JOURNAL.append_many([("incident", "INCIDENT_REMOVED", actor, "desktop", iid, {"_note": "accepted as removed"})
+    JOURNAL.append_many([("incident", "INCIDENT_REMOVED", actor, source, iid, {"_note": "accepted as removed"})
                          for iid in gone])
     _import_rows(rows, f"accepted as correct by {actor} after a log integrity problem")

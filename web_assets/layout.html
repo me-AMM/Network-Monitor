@@ -10,7 +10,7 @@
 {% if user %}<div class="workspace"><aside><nav aria-label="Monitoring navigation">
 {% if role == 'admin' %}<a href="/admin/dashboard" class="{{ 'on' if tab=='dash' }}">Dashboard</a>{% endif %}
 <a href="/" class="{{ 'on' if tab=='home' }}">Devices</a>
-{% if role=='admin' %}<a href="/admin/scans" class="{{ 'on' if tab=='scans' }}">Scan details</a><a href="/admin/incidents" class="{{ 'on' if tab=='inc' }}">Incidents</a><a href="/admin/devices" class="{{ 'on' if tab=='dev' }}">Edit devices</a><a href="/admin/users" class="{{ 'on' if tab=='users' }}">Passwords</a>{% endif %}
-</nav></aside><main class="content">{{ body|safe }}</main></div>
+{% if role=='admin' %}<a href="/admin/scans" class="{{ 'on' if tab=='scans' }}">Scan details</a><a href="/admin/incidents" class="{{ 'on' if tab=='inc' }}">Incidents</a><a href="/admin/devices" class="{{ 'on' if tab=='dev' }}">Edit devices</a><a href="/admin/find" class="{{ 'on' if tab=='find' }}">Find devices</a><a href="/admin/rules" class="{{ 'on' if tab=='rules' }}">Rules</a><a href="/admin/log" class="{{ 'on' if tab=='log' }}">Log</a><a href="/admin/settings" class="{{ 'on' if tab=='settings' }}">Settings</a><a href="/admin/users" class="{{ 'on' if tab=='users' }}">Passwords</a>{% endif %}
+</nav></aside><main class="content">{% if note %}<p class="okmsg" role="status">{{ note }}</p>{% endif %}{{ body|safe }}</main></div>
 {% else %}<main class="public-content {{ 'landing' if tab in ('landing', 'features', 'about') else 'auth' }}">{{ body|safe }}</main><footer>Network Monitor · Network visibility and security monitoring</footer>{% endif %}
 </body></html>

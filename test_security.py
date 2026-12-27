@@ -182,7 +182,7 @@ def test_tamper_evident_journal(check):
     problems = events.run_check(monitor.get_all_incidents)
     check("a row edited outside the app is found, with the incident and the field",
           any(rows[0]["incident_id"] in p and "resolved_at" in p for p in problems))
-    events.accept_current(monitor.get_all_incidents, "desktop:test", problems)
+    events.accept_current(monitor.get_all_incidents, "desktop:test", "desktop", problems)
     check("after an admin accepts the files, the check is clean again", events.run_check(monitor.get_all_incidents) == [])
     check("an anchor from an earlier email is still in the chain", events.check_anchor(anchor))
     check("a made-up anchor is not", not events.check_anchor("#2 deadbeef"))

@@ -363,3 +363,6 @@ API = Api()
 def local(request):
     """For the window and for running from source: the same requests without a pipe, still as plain JSON."""
     return json.loads(json.dumps(API.call(json.loads(json.dumps(request)))))
+
+
+import engine_actions      # noqa: E402,F401  (last: it puts its functions on the list above)

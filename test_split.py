@@ -24,7 +24,8 @@ class Rights(unittest.TestCase):
         with shared.LOCK:
             shared.STATE.update(snaps={}, reports=[], scans={}, moves={}, busy={})
         service.write_devices([("cam", "10.0.0.1")])
-        engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
+        svc = engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
+        self.addCleanup(svc.stopping.set)
         engine_api.API.login_code = False
         users.save("admin", "correct horse", "admin")
         users.save("viewer", "battery staple", "viewer")

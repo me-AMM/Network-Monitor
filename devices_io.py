@@ -75,6 +75,11 @@ def file_sha256(path):
         return ""
 
 
+def list_backups():
+    """The names of the saved lists, newest first."""
+    return sorted((os.path.basename(p) for p in glob.glob(os.path.join(BACKUP_DIR, "devices_*.csv"))), reverse=True)
+
+
 def backup():
     """Writes the current list as a CSV file into backups\\devices. Returns its path, or None if the list is empty."""
     devices = store.db.devices()

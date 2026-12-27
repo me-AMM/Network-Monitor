@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-import dashboard, discovery, engine_api, monitor, old_files, parser, rules, scan_incidents, scanflow, scheduler, shared, store, users, web
+import dashboard, discovery, engine_api, monitor, old_files, parser, rules, scan_incidents, scanflow, scheduler, service, settings, shared, store, users, web
 import testenv
 import worker as worker_mod
 from testenv import TMP as tmp
@@ -40,6 +40,7 @@ def samples():
 def admin():
     """A browser in which the admin is signed in to the web page."""
     users.save("admin", "correct horse", "admin")
+    engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
     engine_api.API.login_code = False      # the admin's one-time sign-in code is checked in test_mailbox.py
     c = web.app.test_client()
     c.post("/login", data={"csrf": token(c), "user": "admin", "pw": "correct horse"})

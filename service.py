@@ -12,7 +12,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
     "new"         [(event, row)]   incidents just opened or resolved (for the tray message)
     "status"      name, ip, before, after     a device's ping status changed
 """
-import csv, ipaddress, os, queue, subprocess, sys, threading, time
+import collections, csv, os, queue, subprocess, threading, time
 
 import csv_safe, device_ids, devices_io, discovery, engine_api, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
@@ -73,6 +73,11 @@ def write_devices(devices):
     store.db.save_devices(devices)
 
 
+def _by(who):
+    """(who, where) for the tamper-evident log. who is "web:admin", or None for the desktop window."""
+    return (who, "web") if (who or "").startswith("web") else (who or events.desktop_actor(), "desktop")
+
+
 class Service:
     def __init__(self, cfg=None):
         self.cfg = cfg or settings.load()
@@ -85,6 +90,8 @@ class Service:
         self.paused = self.checking = False
         self.last_round = self.deadline = None
         self.worker = self.scans = self.pipe = None
+        self.messages = collections.deque(maxlen=5)          # (time, text, error)
+        self.web_page = ""
         self.main_thread = None                 # the thread that calls pump()
         self.calls = queue.Queue()              # work from other threads (the web page), see do()
         self.web_url = self.mailbox_url = ""
@@ -115,6 +122,7 @@ class Service:
         events.audit("APP_STARTED", "engine", "engine", version="4")
         engine_api.API.svc = self
         engine_api.API.login_code = self.cfg.get("admin_login_code", True)
+        self.web_page = web_page
         if web_page == "here":
             self.start_web()
         elif web_page == "service":
@@ -142,6 +150,20 @@ class Service:
         if shared.WEB["port"]:
             host = "localhost" if self.cfg.get("web_bind") == "local" else discovery.local_ip()
             self.web_url = shared.web_url(host)
+
+    def restart_web(self, after=2):
+        """With new settings or a new certificate, once the answer to this request is sent. As a service, the web page notices
+        new settings itself (web_service.py)."""
+        if self.web_page == "here":
+            def again():
+                if not self.stopping.is_set():
+                    web.stop()
+                    self.start_web()
+                    if self.stopping.is_set():         # the program quit in between: a running server would keep it alive
+                        web.stop()
+            timer = threading.Timer(after, again)
+            timer.daemon = True
+            timer.start()
 
     def start_mailbox(self):
         """The built-in mail server (local_mail.py): every alert email is kept in the local mailbox.
@@ -188,18 +210,26 @@ class Service:
         for fn in list(self.listeners):
             fn(kind, *data)
 
+    def recent_messages(self, minutes=10):
+        """For the web page: the newest first."""
+        return [{"text": text, "error": error} for when, text, error in reversed(self.messages) if time.time() - when < minutes * 60]
+
     def _alert(self, text, seconds=12, error=True):
+        self.messages.append((time.time(), text, error))
         self._emit("alert", text, seconds, error)
 
     # ---- settings
     def save_settings(self, cfg, who=None):
         """Raises OSError when it cannot be written."""
         changed = {k: ("(hidden)" if k == "smtp_password" else v) for k, v in cfg.items() if self.cfg.get(k) != v}
+        new_page = any(cfg[k] != self.cfg.get(k) for k in ("web_https", "web_port", "web_bind"))
+        settings.save(cfg)                      # first the disk: when that fails, nothing has changed
         self.cfg = dict(cfg)
-        settings.save(self.cfg)
+        if new_page:
+            self.restart_web()
         engine_api.API.login_code = self.cfg.get("admin_login_code", True)       # works at once, no restart needed
         if changed:
-            events.audit("SETTINGS_CHANGED", who or events.desktop_actor(), "desktop", changed=changed)
+            events.audit("SETTINGS_CHANGED", *_by(who), changed=changed)
 
     # ---- the tamper-evident log (security task NM-SEC-04)
     def check_integrity(self):
@@ -218,7 +248,7 @@ class Service:
         """An admin checked the differences and accepts the incident files as they are now."""
         actor = who or events.desktop_actor()
         with monitor.FILE_LOCK:
-            events.accept_current(monitor.get_all_incidents, actor, problems)
+            events.accept_current(monitor.get_all_incidents, *_by(who), problems)
         monitor.resolve_incident("Network Monitor", monitor.now(), f"Accepted as correct by {actor}.", INTEGRITY_TYPE)
         return self.check_integrity()
 
@@ -361,7 +391,7 @@ class Service:
     # ---- controls
     def set_paused(self, paused, who=None):
         if paused != self.paused:
-            events.audit("MONITORING_PAUSED" if paused else "MONITORING_RESUMED", who or events.desktop_actor(), "desktop")
+            events.audit("MONITORING_PAUSED" if paused else "MONITORING_RESUMED", *_by(who))
         self.paused = paused
         if self.worker:
             self.worker.send("pause" if paused else "resume")
@@ -381,7 +411,7 @@ class Service:
             return f"The device list was not saved. {e}"
         self._save_ids(device_ids.sync, list(devices))     # a new IP address starts with a new baseline
         new = dict(devices)
-        events.audit("DEVICES_SAVED", who or events.desktop_actor(), "web" if (who or "").startswith("web") else "desktop",
+        events.audit("DEVICES_SAVED", *_by(who),
                      added=sorted(set(new) - set(old)), removed=sorted(set(old) - set(new)),
                      changed={n: f"{old[n]} -> {ip}" for n, ip in new.items() if n in old and old[n] != ip})
         changed = [n for n, ip in devices if old.get(n) != ip]
@@ -410,37 +440,37 @@ class Service:
         self._alert(f"Saved {plural(len(devices), 'device')}. Checking them now.{extra}", 6, error=False)
         return None
 
-    def upload_devices(self, path):
+    def upload_devices(self, path, name=None, who=None):
         """Replaces the device list with a checked CSV file. Returns (problems, backup_path)."""
         devices, problems = devices_io.read_upload(path)
-        name, digest = os.path.basename(path), devices_io.file_sha256(path)
+        name, digest = name or os.path.basename(path), devices_io.file_sha256(path)
         if problems:
-            events.audit("DEVICES_UPLOAD_REJECTED", events.desktop_actor(), "desktop", result="refused",
+            events.audit("DEVICES_UPLOAD_REJECTED", *_by(who), result="refused",
                          file=name, sha256=digest, first_problem=problems[0])
             return problems, None
         try:
             saved = devices_io.backup()
         except OSError as e:
             return [f"The current list could not be backed up ({e}), so nothing was changed."], None
-        problem = self.save_devices(devices)
+        problem = self.save_devices(devices, who)
         if problem:
             return [problem], saved
-        events.audit("DEVICES_UPLOADED", events.desktop_actor(), "desktop", file=name, sha256=digest,
+        events.audit("DEVICES_UPLOADED", *_by(who), file=name, sha256=digest,
                      devices=len(devices), backup=os.path.basename(saved) if saved else "")
         monitor.log_text(f"{monitor.now()} | DEVICES    | uploaded {name}: {plural(len(devices), 'device')} (list replaced)")
         return [], saved
 
-    def empty_devices(self):
+    def empty_devices(self, who=None):
         """Removes every device. Returns (problem, backup_path)."""
         try:
             saved = devices_io.backup()
         except OSError as e:
             return f"The current list could not be backed up ({e}), so nothing was changed.", None
         count = len(self.devices)
-        problem = self.save_devices([])
+        problem = self.save_devices([], who)
         if problem:
             return problem, saved
-        events.audit("DEVICES_EMPTIED", events.desktop_actor(), "desktop", removed_count=count,
+        events.audit("DEVICES_EMPTIED", *_by(who), removed_count=count,
                      backup=os.path.basename(saved) if saved else "")
         monitor.log_text(f"{monitor.now()} | DEVICES    | device list emptied ({plural(count, 'device')} removed)")
         self._alert("The device list is empty. Nothing is being monitored until you add devices.", 8, error=False)
@@ -450,20 +480,20 @@ class Service:
     def has_consent(self):
         return os.path.exists(CONSENT_FILE)
 
-    def give_consent(self, how="the desktop window"):
-        events.audit("SCAN_CONSENT_ACCEPTED", events.desktop_actor(), "desktop", how=how)
+    def give_consent(self, how="the desktop window", who=None):
+        events.audit("SCAN_CONSENT_ACCEPTED", *_by(who), how=how)
         try:
             with open(CONSENT_FILE, "w", encoding="utf-8") as f:
                 f.write(f"Scanning confirmed on {monitor.now()} ({how})")
         except OSError:
             pass
 
-    def deep_scan(self, names):
+    def deep_scan(self, names, who=None):
         """Deep scans these devices (scanning must be allowed first). Returns how many started or were queued."""
         if not names or not self.has_consent() or not self.scans:
             return 0
         started = self.scans.deep(names)
-        events.audit("DEEP_SCAN_STARTED", events.desktop_actor(), "desktop", targets=list(names))
+        events.audit("DEEP_SCAN_STARTED", *_by(who), targets=list(names))
         self.deep_running |= set(names)
         if started:
             self._alert(f"Deep scan started for {plural(started, 'device')}. Each result shows as soon as that device "
@@ -472,14 +502,14 @@ class Service:
             self._alert("Those devices are already being deep scanned.", 6, error=False)
         return started
 
-    def accept_baseline(self, name, kind):
+    def accept_baseline(self, name, kind, who=None):
         try:
             ok = scanflow.accept_baseline(name, kind)
         except (PermissionError, OSError):
             self._alert("Could not save. Check the free disk space and try again.")
             return False
         if ok:
-            events.audit("ACCEPT_AS_NORMAL", events.desktop_actor(), "desktop", target=name, scan=kind)
+            events.audit("ACCEPT_AS_NORMAL", *_by(who), target=name, scan=kind)
             if self.worker:
                 self.worker.send("refresh")
             self._alert(f"{name}: the latest {kind.lower()} scan is now treated as normal.", 6, error=False)
@@ -507,7 +537,7 @@ class Service:
             if not pending or pending["new_ip"] != new_ip:
                 return
             shared.STATE["moves"].pop(name)
-        events.audit("MOVE_CONFIRMED" if confirm else "MOVE_REJECTED", who, "web" if who.startswith("web") else "desktop",
+        events.audit("MOVE_CONFIRMED" if confirm else "MOVE_REJECTED", *_by(who),
                      target=name, old_ip=pending["old_ip"], new_ip=new_ip, mac=pending["mac"])
         if not confirm:
             monitor.log_text(f"{monitor.now()} | {name:<10} | {pending['old_ip']:<15} | kept the old address "
