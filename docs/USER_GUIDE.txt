@@ -111,7 +111,7 @@ FIRST RUN
 - Other PCs on your network open https://<this-pc-ip>:1717 (the address is in the window). On the Passwords page you can
   make a "viewer" password for people who may only see what is up or down.
 - The browser warns once ("connection is not private") because the app makes its own certificate. Open the certificate
-  details in the browser and compare the SHA-256 fingerprint with the one in the window (server: python app.py
+  details in the browser and compare the SHA-256 fingerprint with the one in Settings, opened on the monitoring PC (server: python app.py
   --show-fingerprint). Continue only if they match.
 
 WHAT THE APP DOES BY ITSELF

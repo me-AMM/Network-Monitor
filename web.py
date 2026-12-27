@@ -239,7 +239,7 @@ def login():
 <label>User name</label><input name="user" autofocus><label>Password</label><input type="password" name="pw">
 <p class="err">{{ error }}</p><button class="pri">Log in</button></form>
 {% if secure %}<p class="mu" style="font-size:12px">{% if https %}Encrypted connection (HTTPS). The first time, compare the certificate
-fingerprint in your browser with the one in the Network Monitor window on the monitoring PC.{% else %}You are on the monitoring PC itself, so nothing
+fingerprint in your browser with the one in Settings, opened on the monitoring PC.{% else %}You are on the monitoring PC itself, so nothing
 crosses the network.{% endif %} Admins then type a code from their authenticator app.</p>
 {% else %}<p class="err" style="font-size:13px"><b>Viewer sign-in only.</b> This page is not encrypted, so admin sign-in
 is turned off here. Admins: use the https:// address, or the monitoring PC itself.</p>{% endif %}</div>""",
