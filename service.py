@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import collections, os, queue, subprocess, threading, time
 
-import device_ids, devices_io, discovery, engine_api, events, mailer, monitor, outside, scanflow, scanner, scheduler, settings, shared, store, users
+import data_dir, device_ids, devices_io, discovery, engine_api, events, mailer, monitor, outside, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
 
 try:
@@ -125,6 +125,7 @@ class Service:
             self.start_web()
         elif web_page == "service":
             import pipe
+            self._note_address()
             self.pipe = pipe.Server(engine_api.API.call)       # raises when another program has the name of the pipe
         if events.JOURNAL is not None:
             threading.Thread(target=self._integrity_loop, daemon=True, name="integrity").start()
@@ -149,9 +150,19 @@ class Service:
             host = "localhost" if self.cfg.get("web_bind") == "local" else discovery.local_ip()
             self.web_url = shared.web_url(host)
 
+    def _note_address(self):
+        """For the icon next to the clock (service_icon.py), which may not read the settings."""
+        try:
+            with open(data_dir.ADDRESS_FILE, "w", encoding="ascii") as f:
+                f.write(f"{'https' if self.cfg['web_https'] else 'http'}://localhost:{self.cfg['web_port']}")
+        except OSError:
+            pass                                        # the icon then uses the normal address
+
     def restart_web(self, after=2):
         """With new settings or a new certificate, once the answer to this request is sent. As a service, the web page notices
         new settings itself (web_service.py)."""
+        if self.web_page == "service":
+            self._note_address()
         if self.web_page == "here":
             def again():
                 if not self.stopping.is_set():

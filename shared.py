@@ -2,7 +2,7 @@
 import ipaddress, re, threading, time
 from datetime import datetime
 
-MAX_DEVICES = 50
+MAX_DEVICES = 100
 NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,20}$")
 
 LOCK = threading.RLock()

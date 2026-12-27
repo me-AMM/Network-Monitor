@@ -39,6 +39,7 @@ def service_sid(name):
 WEB_SERVICE = "NetworkMonitorWeb"                      # the same name as in installer.iss
 WEB_ACCOUNT = service_sid(WEB_SERVICE)
 WEB_DIR = os.path.join(PROGRAM_DIR if INSTALLED else DATA_DIR, "web")
+ADDRESS_FILE = os.path.join(PROGRAM_DIR if INSTALLED else DATA_DIR, "web_address.txt")     # not a secret: everyone may read it
 
 
 # ---------------------------------------------------------------- permissions

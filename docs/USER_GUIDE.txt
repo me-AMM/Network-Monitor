@@ -70,9 +70,13 @@ RUNNING AS A WINDOWS SERVICE
   anyone signs in, and starts again by itself after a crash.
 - Two services: "Network Monitor" (the engine, needs full rights for nmap) and "Network Monitor web page" (an account with
   almost no rights, which cannot read the data folder). Stop and start them in services.msc.
-- The shortcut then opens the web page. There is no tray icon and no popup in this mode, so switch on email or Telegram alerts.
-- Lost phone or forgotten password: stop the service "Network Monitor", start the program, use "Reset the admin sign-in",
-  choose Quit, and start the service again.
+- An icon next to the clock starts when you sign in. Windows 11 often hides new icons: click the ^ arrow, and drag the icon
+  next to the clock to keep it there. The shortcut opens the web page and brings the icon back.
+- Right-click the icon: Open web page, Stop monitoring, Start monitoring. Stopping asks for Administrator rights and lasts until
+  you start it again or restart the PC. An orange badge means that the monitoring or the web page is off.
+- The icon does not show incidents in this mode, so switch on email or Telegram alerts.
+- Lost phone or forgotten password: right-click the icon and choose Stop monitoring, start the program from the shortcut, use
+  "Reset the admin sign-in", choose Quit, then right-click the icon and choose Start monitoring.
 
 UPGRADING FROM VERSION 4.3.0
 - Back up C:\Program Files\Network Monitor\data first (as an administrator, to a place only administrators can open).
@@ -205,7 +209,7 @@ Viewers see the Devices page only, without addresses. Admins see all of these:
                  known). Deep scan starts here, for one or all devices. "Accept as normal" saves a scan as the device's
                  normal state (its baseline).
 - Incidents      open and recent incidents, and Export CSV (archived ones too).
-- Edit devices   type them in, one per line. Or upload a CSV file whose first line is  device_name,ip_address  (up to 50
+- Edit devices   type them in, one per line. Or upload a CSV file whose first line is  device_name,ip_address  (up to 100
                  devices). An upload REPLACES the whole list. If any line is wrong, nothing is changed and the wrong lines
                  are listed. Before every upload or "Empty the list" a copy is saved, which you can put back here.
 - Find devices   looks for devices on the monitoring PC's network (a /24) and suggests which ones to monitor.
@@ -304,5 +308,5 @@ PINNED PACKAGES
 - python benchmark.py  times quick scans of your own lab devices at 3, 6 and 10 at a time, so you can set
                        MAX_PARALLEL in scanner.py (now 6)
 
-LIMITS: up to 50 devices. Only scan devices and networks you own or have written permission to test.
+LIMITS: up to 100 devices. Only scan devices and networks you own or have written permission to test.
 The web page is meant for your own network only (HTTPS protects the traffic, but do not open it to the internet).

@@ -276,6 +276,8 @@ A normal program stops when you sign out. A Windows service starts with the PC. 
 
 The program is now packed as a folder. A one-file program unpacks its libraries into a temporary folder at every start, and with full rights that would give an attacker a place to swap one.
 
+Windows never lets a service show an icon. So a small program of its own does that (`service_icon.py`), for each person who signs in. It has no Administrator rights and cannot read the private data. It only asks Windows whether the two services run. To stop or start them, Windows asks for Administrator rights. The engine writes the address of the web page into `web_address.txt`, because the icon cannot read the settings.
+
 ### 2. One database (`store.py`, `old_files.py`)
 
 SQLite is one file and part of Python. A change is written completely or not at all, so a power cut cannot leave half an incident.
@@ -316,7 +318,7 @@ The bot token and the heartbeat address are secrets, like the mail password. The
 
 - Both services run on a real installation with the right accounts and rights. Not proven: the start before anyone signs in. After two logged restarts the services started by themselves about 2 minutes 20 seconds after Windows, but each time somebody had signed in shortly before. Windows is set to start them without a sign-in. Step 2 below would prove it.
 - Not tried on the real installation: the web page while the engine is stopped (step 5), and the reset of the admin sign-in (step 6). The automatic tests cover both.
-- As a service there is no tray icon and no popup. Use email or Telegram alerts.
+- As a service there is no popup for a new incident, and the icon next to the clock does not count them. Use email or Telegram alerts.
 - When the internet is down, Telegram and most email alerts are lost after one more try. The incident stays on the web page, and the heartbeat service warns.
 - The heartbeat service learns the public address of the network and when the PC is on.
 - A device that has an address in its name shows the last number of it in Telegram, for example `camera-17`.

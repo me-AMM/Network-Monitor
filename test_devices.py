@@ -29,6 +29,11 @@ def test_reading_an_upload(check):
     check("a header with no devices is refused", devices_io.read_upload(write("n.csv", "device_name,ip_address\n"))[1])
     many = "device_name,ip_address\n" + "".join(f"d{i},10.0.1.{i}\n" for i in range(1, shared.MAX_DEVICES + 2))
     check(f"more than {shared.MAX_DEVICES} devices is refused", devices_io.read_upload(write("m.csv", many))[1])
+    full = [(f"device number {i}", f"10.0.1.{i}") for i in range(1, 101)]
+    text = "device_name,ip_address\n" + "".join(f"{n},{ip}\n" for n, ip in full)
+    check("100 devices are accepted, typed in or as a file",
+          shared.validate_devices(full) == (full, "") and devices_io.read_upload(write("full.csv", text)) == (full, []))
+    check("101 devices are refused", shared.validate_devices(full + [("one more", "10.0.2.1")])[0] is None)
     big = write("big.csv", "device_name,ip_address\n" + "x" * (devices_io.MAX_FILE_BYTES + 1))
     check("a very large file is refused", devices_io.read_upload(big)[1])
 

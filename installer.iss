@@ -57,6 +57,11 @@ Name: "firewall"; Description: "Open the web page port (1717) for my local netwo
 [InstallDelete]
 ; The libraries of the version before, so no old or foreign file stays between the new ones.
 Type: filesandordirs; Name: "{app}\_internal"
+; Made again below when the services are chosen.
+Type: files; Name: "{commonstartup}\Network Monitor icon.lnk"
+
+[UninstallDelete]
+Type: files; Name: "{app}\web_address.txt"
 
 [Files]
 ; NetworkMonitor.exe, and _internal with Python and the packages.
@@ -69,6 +74,8 @@ Name: "{group}\Network Monitor"; Filename: "{app}\{#ExeName}"
 Name: "{group}\Network Monitor User Guide"; Filename: "{app}\docs\USER_GUIDE.txt"
 Name: "{group}\Uninstall Network Monitor"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Network Monitor"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
+; A Windows service cannot show an icon next to the clock, so a small program does, for everyone who signs in.
+Name: "{commonstartup}\Network Monitor icon"; Filename: "{app}\{#ExeName}"; Parameters: "--icon"; Tasks: service
 
 [Run]
 ; Firewall rule for the web page, local network only. Delete first so a re-install does not stack them.
@@ -79,6 +86,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 
 ; Offer to start it at the end. runascurrentuser: with the Administrator rights of the setup, which the program needs.
 Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent runascurrentuser; Check: not WizardIsTaskSelected('service')
+; The icon for the services. Explorer starts it, so it has no Administrator rights, also when build.bat started this setup with them.
+Filename: "{win}\explorer.exe"; Parameters: """{commonstartup}\Network Monitor icon.lnk"""; Description: "Show the icon next to the clock"; Flags: nowait postinstall skipifsilent runasoriginaluser; Tasks: service
 
 [UninstallRun]
 Filename: "{sys}\net.exe"; Parameters: "stop {#WebServiceName}"; Flags: runhidden; RunOnceId: "StopWebService"
@@ -230,10 +239,25 @@ begin
   RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete {#ServiceName}');
 end;
 
+{ The icon next to the clock, of everyone who is signed in. It also keeps the files open. Only the icon, not an open window. }
+procedure CloseIcon;
+begin
+  RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -Command "Get-CimInstance ' +
+            'Win32_Process -Filter \"Name=''{#ExeName}''\" | Where-Object { $_.CommandLine -match '' --icon\s*$'' } | ' +
+            'ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    CloseIcon;
+end;
+
 { Before any file is replaced: a running service keeps the old files open. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopService;
+  CloseIcon;
   Result := '';
 end;
 

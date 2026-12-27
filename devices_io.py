@@ -11,7 +11,7 @@ import csv_safe, monitor, shared, store
 
 BACKUP_DIR = os.path.join(monitor.DATA_DIR, "backups", "devices")
 KEEP_BACKUPS = 20
-MAX_FILE_BYTES = 256 * 1024           # a 50-device list is a few KB; anything this big is the wrong file
+MAX_FILE_BYTES = 256 * 1024           # a 100-device list is a few KB; anything this big is the wrong file
 NAME_COLUMNS = ("device_name", "name", "device")
 IP_COLUMNS = ("ip_address", "ip")
 

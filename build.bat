@@ -22,7 +22,9 @@ if %errorlevel% neq 0 (
     exit /b
 )
 
-tasklist /fi "imagename eq NetworkMonitor.exe" 2>nul | find /i "NetworkMonitor.exe" >nul && (
+rem Only an open window is in the way. The services and their icon are stopped by the setup itself.
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='NetworkMonitor.exe'\" | Where-Object { $_.SessionId -ne 0 -and $_.CommandLine -notmatch ' --(service|web-service|icon)\s*$' }) { exit 1 }"
+if %errorlevel% neq 0 (
     echo Network Monitor is running. Quit it first ^(tray icon ^> Quit^), then run build.bat again.
     pause
     exit /b 1
@@ -77,7 +79,7 @@ rem No --uac-admin: app.py asks for Administrator rights itself. The web page se
     --add-data "%~dp0rules.csv;." --add-data "%~dp0rules_v420.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." --add-data "%~dp0web_assets;web_assets" ^
     --collect-all customtkinter --hidden-import pystray._win32 --hidden-import win32timezone ^
     --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin ^
-    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_totp --exclude-module test_outside --exclude-module test_window --exclude-module test_web_admin --exclude-module test_split --exclude-module test_store --exclude-module test_security --exclude-module conftest --exclude-module test_scan_chain --exclude-module testenv --exclude-module test_scan_states --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module test_references --exclude-module test_release --exclude-module test_service --exclude-module numpy --exclude-module yaml ^
+    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_totp --exclude-module test_outside --exclude-module test_window --exclude-module test_web_admin --exclude-module test_split --exclude-module test_store --exclude-module test_security --exclude-module conftest --exclude-module test_scan_chain --exclude-module testenv --exclude-module test_scan_states --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module test_references --exclude-module test_release --exclude-module test_service --exclude-module test_service_icon --exclude-module numpy --exclude-module yaml ^
     --distpath "%~dp0dist" --workpath "%~dp0build" --specpath "%~dp0build" app.py
 if not exist dist\NetworkMonitor\NetworkMonitor.exe (
     echo NetworkMonitor.exe could not be built. Read the messages above.

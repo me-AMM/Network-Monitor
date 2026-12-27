@@ -195,7 +195,7 @@ class SetupStartsTheProgram(unittest.TestCase):
     def test_with_the_rights_it_needs(self):
         """The program needs Administrator rights. A "postinstall" line runs without them unless it says otherwise (error 740)."""
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "installer.iss"), encoding="utf-8") as f:
-            lines = [x for x in f if x.startswith("Filename:") and "{#ExeName}" in x and "postinstall" in x]
+            lines = [x for x in f if x.startswith("Filename:") and "{#ExeName}" in x and "postinstall" in x and "--icon" not in x]
         self.assertTrue(lines)
         for line in lines:
             self.assertIn("runascurrentuser", line)

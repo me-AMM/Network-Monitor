@@ -20,6 +20,10 @@ NOT RELEASED YET (changes after 4.3.0):
 - Removed: the built-in mail server, the mailbox page (port 1725) and its password. Saved emails stay on the disk. If
   its address was entered as your mail server, it is cleared and email alerts are off until you enter a real one.
 - The program is installed as a folder. The one-file version unpacked its libraries to a temporary folder at every start.
+- You can monitor up to 100 devices instead of 50.
+- New: an icon next to the clock when Network Monitor runs as a Windows service, to open the web page and to stop or start
+  the monitoring. Before, that was only possible in services.msc or the Task Manager.
+- Fixed: build.bat refused to run while the services ran, and said to quit from a tray icon that did not exist.
 - Settings can no longer be changed by editing settings.json. Use the Settings page.
 
 IN 4.3.0:

@@ -22,6 +22,20 @@ if platform.system() != "Windows":
 if "--web-service" in sys.argv[1:]:                 # the web page's own process: it leaves before any part of the engine is loaded
     import web_service
     sys.exit(web_service.host())
+if "--icon" in sys.argv[1:]:                        # the icon next to the clock for the services: no engine and no rights either
+    import service_icon
+    sys.exit(service_icon.main())
+
+
+def icon_instead(args):
+    """The shortcut, while the services run: shows the web page and the icon. That needs no Administrator rights."""
+    if args or not getattr(sys, "frozen", False):
+        return False
+    import service_icon
+    if service_icon.state(service_icon.ENGINE) != service_icon.RUNNING:
+        return False
+    service_icon.show()
+    return True
 
 
 def start_as_admin(args):
@@ -35,8 +49,14 @@ def start_as_admin(args):
     return 0 if started else 5                      # 5: the person said No
 
 
-if __name__ == "__main__" and (_code := start_as_admin(sys.argv[1:])) is not None:
-    sys.exit(_code)
+if __name__ == "__main__":
+    if icon_instead(sys.argv[1:]):
+        sys.exit(0)
+    if (_code := start_as_admin(sys.argv[1:])) is not None:
+        sys.exit(_code)
+    if sys.argv[1:2] == ["--services"]:             # the menu of that icon: --services stop, or start
+        import service_icon
+        sys.exit(service_icon.control("stop" if sys.argv[2:] == ["stop"] else "start"))
 
 import data_dir, events, keystore, mailer, monitor, old_files, scanner, settings, shared, store, users      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
@@ -108,7 +128,7 @@ def check_build(out_file):
         ("web page (Flask)", lambda d: __import__("web")),
         ("web page service", lambda d: (__import__("web_service"), __import__("pipe"))),
         ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
-        ("tray icon (pystray)", lambda d: __import__("pystray._win32")),
+        ("tray icon (pystray)", lambda d: (__import__("pystray._win32"), __import__("service_icon"), __import__("tray").make_icon(True))),
         ("Windows service (pywin32)", lambda d: (__import__("winservice"), __import__("win32timezone"))),
         ("window (customtkinter)", lambda d: __import__("customtkinter")),
         ("built-in rules", lambda d: __import__("rules").check_built_in()),

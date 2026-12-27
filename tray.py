@@ -5,8 +5,9 @@ The icon (an eye watching the network) uses the purple brand, with an orange bad
 
 pystray calls the menu functions from its own thread, so they only hand a command to the window
 (on_command), and the window carries it out from its own thread.
+As Windows services there is no window: see service_icon.py.
 """
-import threading
+import os, sys, threading
 
 try:
     from PIL import Image, ImageDraw
@@ -20,10 +21,9 @@ def available():
 
 def make_icon(alert=False, size=64):
     """Use the supplied brand throughout the GUI and tray; keep a small alert badge."""
-    import os
-    import monitor
     from PIL import Image, ImageDraw
-    with Image.open(monitor.resource(os.path.join("web_assets", "logo.png"))) as source:
+    folder = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    with Image.open(os.path.join(folder, "web_assets", "logo.png")) as source:
         img = source.convert("RGBA")
     if alert:
         side = img.width
