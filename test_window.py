@@ -3,7 +3,7 @@ import testenv                                                      # first: kee
 import os, tkinter, unittest
 from unittest import mock
 
-import engine_api, events, gui, monitor, service, settings, shared, tray, users
+import engine_api, events, gui, monitor, service, settings, shared, totp, tray, users
 
 
 class Window(unittest.TestCase):
@@ -80,6 +80,22 @@ class Window(unittest.TestCase):
         self.assertIsNotNone(users.check("admin", "set on the web page"))
         w.refresh()
         self.assertEqual(w.drawn, "status")
+
+    def test_reset_after_a_lost_phone(self):
+        users.save("admin", "long enough", "admin")
+        users.connect_app("admin", totp.new_key(), 1)
+        w = self.window()
+        w.show_reset()
+        self.assertEqual(w.drawn, "setup")
+        w.show_reset(False)
+        self.assertEqual(w.drawn, "status")
+        w.show_reset()
+        for entry in (w.pw, w.pw2):
+            entry.insert(0, "a new password")
+        w.finish_setup()
+        self.assertEqual(w.drawn, "status")
+        self.assertIsNotNone(users.check("admin", "a new password"))
+        self.assertNotIn("totp", users.load()["admin"])
 
     def test_status_and_tray(self):
         users.save("admin", "long enough", "admin")

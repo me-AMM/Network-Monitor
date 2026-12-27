@@ -11,3 +11,4 @@ body{line-height:1.5}a{color:var(--ac)}a:focus-visible,button:focus-visible,inpu
 @media(prefers-color-scheme:dark){.site-header nav a.on:not(.primary){background:#3d3057;color:#d9c8ff}}
 @media(max-width:700px){.mail-content{padding:18px 14px}}
 .bar-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}.bar-row form,td form{margin:0}input.tick{width:auto;margin:0 8px 0 0}label.row{display:flex;align-items:center;margin:8px 0 12px}button:disabled{opacity:.5;cursor:default}td input:not(.tick){margin:0;min-width:130px}.card h3{margin-top:0}
+.key{font:600 16px/1.7 Consolas,monospace;overflow-wrap:anywhere;user-select:all}pre.key{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:12px 16px}

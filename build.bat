@@ -75,8 +75,8 @@ rem Administrator rights that is not safe, because someone could swap them there
     --icon "%~dp0netmon.ico" --version-file "%~dp0version_info.txt" ^
     --add-data "%~dp0rules.csv;." --add-data "%~dp0rules_v420.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." --add-data "%~dp0web_assets;web_assets" ^
     --collect-all customtkinter --hidden-import pystray._win32 --hidden-import win32timezone ^
-    --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin --hidden-import aiosmtpd.controller ^
-    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_mailbox --exclude-module test_security --exclude-module conftest --exclude-module test_scan_chain --exclude-module testenv --exclude-module test_scan_states --exclude-module test_locked_csv --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module test_references --exclude-module test_release --exclude-module test_service --exclude-module numpy --exclude-module yaml ^
+    --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin ^
+    --exclude-module test_v2 --exclude-module test_extras --exclude-module test_totp --exclude-module test_window --exclude-module test_web_admin --exclude-module test_split --exclude-module test_store --exclude-module test_security --exclude-module conftest --exclude-module test_scan_chain --exclude-module testenv --exclude-module test_scan_states --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module test_references --exclude-module test_release --exclude-module test_service --exclude-module numpy --exclude-module yaml ^
     --distpath "%~dp0dist" --workpath "%~dp0build" --specpath "%~dp0build" app.py
 if not exist dist\NetworkMonitor\NetworkMonitor.exe (
     echo NetworkMonitor.exe could not be built. Read the messages above.
@@ -153,7 +153,7 @@ exit /b 0
 rem ---------------------------------------------------------------- helpers
 :find_python
 rem Only Python 3.11 to 3.13: PyInstaller does not bundle everything newer Pythons need. With 3.15 the
-rem exe lost python3t.dll, so cryptography (and with it HTTPS, the web page and the mailbox page) failed.
+rem exe lost python3t.dll, so cryptography (and with it HTTPS) failed.
 rem The py launcher first: it is found even right after Python was installed in this same window.
 set "PY="
 for %%V in (3.13 3.12 3.11) do if not defined PY (py -%%V --version >nul 2>&1 && set "PY=py -%%V")

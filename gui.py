@@ -4,6 +4,7 @@ Everything you do with the program happens on the web page. This window has only
     the first-time setup   the admin password and the permission to scan
     a short status         is it running, at which address, with which certificate
     another web port       when the page cannot start because its port is taken
+    a new admin sign-in    after a forgotten password or a lost phone
 The close button hides the window next to the clock (tray.py) and the monitoring goes on.
 """
 import queue
@@ -32,6 +33,7 @@ class App(ctk.CTk):
         self.svc = svc
         self.commands = queue.Queue()           # from the tray icon's own thread
         self.told_tray = False
+        self.resetting = False                  # a new admin sign-in was asked for
         self.drawn = None                       # which view is on screen: "setup" or "status"
         self.title("Network Monitor")
         self.geometry("560x600")
@@ -44,8 +46,7 @@ class App(ctk.CTk):
 
         svc.listeners.append(self._on_service)
         svc.start()
-        self.tray = tray.Tray(self.commands.put, lambda: svc.paused, lambda: bool(shared.WEB["port"]),
-                              lambda: bool(svc.mailbox_url))
+        self.tray = tray.Tray(self.commands.put, lambda: svc.paused, lambda: bool(shared.WEB["port"]))
         self.tray.start()
         self.protocol("WM_DELETE_WINDOW", self._close_button)
         self.refresh()
@@ -74,7 +75,7 @@ class App(ctk.CTk):
     # ---- the two views
     def refresh(self):
         """Draws the view that fits now and fills in the newest values."""
-        view = "status" if users.has_admin() else "setup"
+        view = "status" if users.has_admin() and not self.resetting else "setup"
         if view != self.drawn:
             self.drawn = view
             for child in self.view.winfo_children():
@@ -84,7 +85,9 @@ class App(ctk.CTk):
             self._fill_status()
 
     def _draw_setup(self):
-        self._label("First-time setup", 18, weight="bold", gap=(0, 4))
+        self._label("Reset the admin sign-in" if self.resetting else "First-time setup", 18, weight="bold", gap=(0, 4))
+        if self.resetting:
+            self._label("The old password and the old authenticator app stop working. The web page then connects a new app.", color=RED)
         self._label(f"Choose the password of the user \"admin\" for the web page. At least {users.MIN_PASSWORD} characters.", color=MUTED)
         self.pw, self.pw2 = (ctk.CTkEntry(self.view, show="•", height=38, placeholder_text=text) for text in ("Password", "Repeat the password"))
         self.pw.pack(fill="x", pady=(0, 8))
@@ -98,18 +101,25 @@ class App(ctk.CTk):
         self._label("You can also allow this later on the web page.", 12, MUTED)
         self.error = self._label(color=RED)
         self._button(self.view, "Save and open the web page", self.finish_setup, main=True).pack(fill="x")
+        if self.resetting:
+            self._button(self.view, "Cancel", lambda: self.show_reset(False)).pack(fill="x", pady=(10, 0))
+
+    def show_reset(self, on=True):
+        self.resetting = on
+        self.refresh()
 
     def finish_setup(self):
         if self.pw.get() != self.pw2.get():
             self.error.configure(text="The two passwords do not match.")
             return
         try:
-            engine_api.API.first_admin(self.pw.get(), None, "desktop")
+            (engine_api.API.reset_admin if self.resetting else engine_api.API.first_admin)(self.pw.get(), None, "desktop")
         except (engine_api.Problem, OSError) as e:
             self.error.configure(text=str(e))
             return
         if self.agree.get() and not self.svc.has_consent():
             self.svc.give_consent()
+        self.resetting = False
         self.refresh()
         self.open_web()
 
@@ -127,6 +137,7 @@ class App(ctk.CTk):
         self.web_button.pack(fill="x", pady=(4, 10))
         self.pause_button = self._button(self.view, "Pause", self.toggle_pause)
         self.pause_button.pack(fill="x", pady=(0, 10))
+        self._button(self.view, "Reset the admin sign-in", self.show_reset).pack(fill="x", pady=(0, 10))
         self._button(self.view, "Quit (stops the monitoring)", self.quit_app).pack(fill="x", pady=(0, 14))
         self.message = self._label(color=MUTED)
 
@@ -168,7 +179,7 @@ class App(ctk.CTk):
         self.svc.pump()
         try:
             while True:
-                {"open": self.show_window, "web": self.open_web, "mailbox": self.open_mailbox, "pause": self.toggle_pause,
+                {"open": self.show_window, "web": self.open_web, "pause": self.toggle_pause,
                  "quit": self.quit_app}[self.commands.get_nowait()]()
         except queue.Empty:
             pass
@@ -194,10 +205,6 @@ class App(ctk.CTk):
             open_path(shared.web_url("localhost"))
         else:
             self.show_window()
-
-    def open_mailbox(self):
-        import mail_web
-        open_path(mail_web.url("localhost") + "/")
 
     def toggle_pause(self):
         self.svc.set_paused(not self.svc.paused)

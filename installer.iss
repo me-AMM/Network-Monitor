@@ -9,12 +9,12 @@
 ; nmap is NOT inside the setup: its packet-capture driver (Npcap) may not be redistributed under its free license,
 ; and its free installer cannot run silently. When nmap is missing, the setup offers to install it from the
 ; official source (winget, which runs the Nmap and Npcap installers from nmap.org). Scanning needs nmap; the
-; uptime pings and the mailbox do not.
+; uptime pings do not.
 ;
 ; FILE PROTECTION (always on), for any install folder, not only Program Files:
 ;   {app}        the program. Everyone can read and run it (Windows needs that to start it at all); only
 ;                Administrators and SYSTEM can change it. See ProtectFolder below.
-;   {app}\data   everything the program writes: settings, devices, incidents, journal, mailbox, keys and password
+;   {app}\data   everything the program writes: settings, devices, incidents, journal, keys and password
 ;                files. Only Administrators and SYSTEM can open it. NetworkMonitor.exe --prepare-data makes it and
 ;                moves the files of older versions into it (data_dir.py, tested by test_data_dir.py).
 ;   {app}\web    the HTTPS certificate of the web page and its key. The same, plus the web page's own Windows account.
@@ -52,7 +52,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "service"; Description: "Start monitoring when this PC starts, before anyone signs in (Windows service). You then use the web page; the window cannot open while it runs"; GroupDescription: "Startup:"; Flags: unchecked
-Name: "firewall"; Description: "Open the web page (1717) and mailbox page (1725) ports for my local network"; GroupDescription: "Network:"
+Name: "firewall"; Description: "Open the web page port (1717) for my local network"; GroupDescription: "Network:"
 
 [InstallDelete]
 ; The libraries of the version before, so no old or foreign file stays between the new ones.
@@ -71,11 +71,11 @@ Name: "{group}\Uninstall Network Monitor"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Network Monitor"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
 
 [Run]
-; Firewall rules for the web page and the mailbox page, local network only. Delete first so a re-install does not stack them.
+; Firewall rule for the web page, local network only. Delete first so a re-install does not stack them.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor web page"""; Flags: runhidden; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Network Monitor web page"" dir=in action=allow protocol=TCP localport=1717 remoteip=localsubnet profile=any"; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor mailbox page"""; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Network Monitor mailbox page"" dir=in action=allow protocol=TCP localport=1725 remoteip=localsubnet profile=any"; Flags: runhidden; Tasks: firewall
+; The mailbox page of 4.x is gone, so its rule goes too, whatever was chosen.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Network Monitor mailbox page"""; Flags: runhidden
 
 ; Offer to start it at the end.
 Filename: "{app}\{#ExeName}"; Description: "Start Network Monitor now"; Flags: nowait postinstall skipifsilent; Check: not WizardIsTaskSelected('service')
@@ -104,7 +104,7 @@ var
 begin
   if WizardSilent then
     Exit;
-  if MsgBox('Nmap is needed for scanning (the uptime pings and the alert mailbox work without it).' + #13#10#13#10 +
+  if MsgBox('Nmap is needed for scanning (the uptime pings and the web page work without it).' + #13#10#13#10 +
             'Install it now from the official source (nmap.org)? This needs an internet connection; the Nmap and ' +
             'Npcap installers will ask a few questions.', mbConfirmation, MB_YESNO) = IDYES then
     Exec(ExpandConstant('{cmd}'), '/C winget install -e --id Insecure.Nmap --accept-package-agreements ' +

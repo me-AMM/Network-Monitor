@@ -1,4 +1,4 @@
-"""The look shared by the monitoring website (web.py) and the mailbox page (mail_web.py): colors for light and
+"""The look of the web page (web.py): colors for light and
 dark mode, tables, cards, buttons and the bar chart. Only CSS, so it is safe to put into both pages."""
 
 CSS = """:root{--bg:#F2F4F8;--card:#fff;--bd:#E1E5ED;--tx:#0F172A;--mu:#64748B;--ac:#2457D6;--ok:#15803D;--okb:#DCFCE7;--bad:#B91C1C;--badb:#FEE2E2;--wait:#475569;--waitb:#EAEEF4;--warn:#B45309}

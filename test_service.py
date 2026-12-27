@@ -85,7 +85,7 @@ class Engine(unittest.TestCase):
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
             with open(os.path.join(data, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"web_port": port, "web_bind": "local", "local_mailbox": False}, f)
+                json.dump({"web_port": port, "web_bind": "local"}, f)
             name, me = rf"\\.\pipe\netmon_test_{os.getpid()}", test_split.ME
             code = (f"import pipe; pipe.NAME, pipe.OWNER, pipe.CLIENT = {name!r}, {me!r}, {me!r};"
                     "import app, sys, threading; stop = threading.Event();"

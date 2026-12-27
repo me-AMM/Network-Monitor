@@ -1,6 +1,6 @@
 """System tray icon (needs:  pip install pystray pillow - build.bat does this).
 
-Menu: Open web page, Open mailbox, Status window, Pause / Resume, Quit.
+Menu: Open web page, Status window, Pause / Resume, Quit.
 The icon (an eye watching the network) uses the purple brand, with an orange badge while there is an open incident.
 
 pystray calls the menu functions from its own thread, so they only hand a command to the window
@@ -48,13 +48,11 @@ def save_ico(path):
 
 
 class Tray:
-    def __init__(self, on_command, is_paused, web_running, mailbox_running=lambda: False):
-        """on_command(name) gets "open", "web", "mailbox", "pause" or "quit". is_paused(), web_running() and
-        mailbox_running() say how to draw the menu."""
+    def __init__(self, on_command, is_paused, web_running):
+        """on_command(name) gets "open", "web", "pause" or "quit". is_paused() and web_running() say how to draw the menu."""
         self.on_command = on_command
         self.is_paused = is_paused
         self.web_running = web_running
-        self.mailbox_running = mailbox_running
         self.icon = None
         self.count = 0
 
@@ -63,7 +61,6 @@ class Tray:
         return pystray.Menu(
             item("Open web page", lambda: self.on_command("web"), default=True),      # opens the window when the page is off
             item("Status window", lambda: self.on_command("open")),
-            item("Open mailbox", lambda: self.on_command("mailbox"), enabled=lambda _: bool(self.mailbox_running())),
             item(lambda _: "Resume monitoring" if self.is_paused() else "Pause monitoring", lambda: self.on_command("pause")),
             pystray.Menu.SEPARATOR,
             item("Quit", lambda: self.on_command("quit")),

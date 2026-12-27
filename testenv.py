@@ -19,11 +19,18 @@ def use_temp_files():
     return TMP
 
 
+def password_is_enough():
+    """For tests about other things: an admin signs in without the authenticator app. test_totp.py checks the real way."""
+    import engine_api
+    engine_api.API._needs_code = lambda user: False
+
+
 def clean():
     """Empties the temporary folder (except the rules tables) and forgets everything kept in memory."""
     import engine_api, monitor, store
     store.db.close()
     engine_api.API.__init__()                    # no session, code or lockout from the test before
+    engine_api.API.__dict__.pop("_needs_code", None)
     if "web" in sys.modules:
         sys.modules["web"].connect(engine_api.local)
     for name in set(os.listdir(TMP)) - {"rules.csv", "device_types.csv"}:

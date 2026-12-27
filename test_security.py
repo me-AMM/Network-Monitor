@@ -5,6 +5,7 @@ NM-SEC-02  HTTPS, admin pages only over HTTPS (or on this PC), secure cookies, s
 NM-SEC-03  spreadsheet formulas in CSV files are turned into plain text
 NM-SEC-04  tamper-evident journal: incident events, audit events, CSV check, anchors
 """
+import testenv
 import json, os, socket, sqlite3, ssl, subprocess, sys, time, urllib.request
 
 import csv_safe, engine_api, events, keystore, monitor, shared, store, users, web
@@ -104,7 +105,7 @@ def test_https_and_sign_in(check):
 
     users.save("admin", "correct horse", "admin")
     users.save("viewer", "battery staple", "viewer")
-    engine_api.API.login_code = False      # the admin's one-time sign-in code is checked in test_mailbox.py
+    testenv.password_is_enough()
 
     web.app.config["SESSION_COOKIE_SECURE"] = False       # as when HTTPS is turned off in Settings
     c = client()

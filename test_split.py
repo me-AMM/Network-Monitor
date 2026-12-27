@@ -5,12 +5,12 @@ from unittest import mock
 
 import pywintypes, win32api, win32con, win32file, win32security
 
-import data_dir, engine_api, monitor, pipe, service, settings, shared, users, web
+import data_dir, engine_api, monitor, pipe, service, settings, shared, totp, users, web
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ME = win32security.ConvertSidToStringSid(win32security.GetTokenInformation(
     win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY), win32security.TokenUser)[0])
-ENGINE = {"monitor", "store", "events", "keystore", "users", "settings", "service", "scanner", "rules", "engine_api", "app", "local_mail"}
+ENGINE = {"monitor", "store", "events", "keystore", "users", "settings", "service", "scanner", "rules", "engine_api", "app", "totp"}
 
 
 def ask(what, token="", ip="127.0.0.1", secure=False, auto=False, **args):
@@ -26,7 +26,7 @@ class Rights(unittest.TestCase):
         service.write_devices([("cam", "10.0.0.1")])
         svc = engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
         self.addCleanup(svc.stopping.set)
-        engine_api.API.login_code = False
+        testenv.password_is_enough()
         users.save("admin", "correct horse", "admin")
         users.save("viewer", "battery staple", "viewer")
         self.admin = ask("login", user="admin", pw="correct horse")["ok"]["token"]
@@ -44,7 +44,7 @@ class Rights(unittest.TestCase):
 
     def test_the_list_of_functions_without_sign_in_is_short(self):
         self.assertEqual({n for n, (_, role) in engine_api.FUNCTIONS.items() if role is None},
-                         {"hello", "web_settings", "setup", "login", "login_code_step", "login_cancel", "logout"})
+                         {"hello", "web_settings", "setup", "login", "login_code_step", "login_cancel", "logout", "key_to_connect"})
 
     def test_a_viewer_gets_no_addresses(self):
         self.assertEqual(ask("overview", token=self.viewer)["ok"]["rows"], [{"name": "cam", "status": "not_checked", "time": "never"}])
@@ -125,6 +125,36 @@ class Pipe(unittest.TestCase):
             t.join(20)
         self.assertEqual(sorted(got), list(range(24)))
 
+    def test_a_request_that_keeps_losing_the_race_for_a_connection_waits(self):
+        self.start(lambda r: time.sleep(0.01) or {"ok": r["n"]})
+        got, lost = [], []
+
+        def client(n):
+            for i in range(5):
+                try:
+                    got.append(pipe.ask({"n": n})["ok"])
+                except pipe.EngineOff as e:
+                    lost.append(str(e))
+        threads = [threading.Thread(target=client, args=(n,)) for n in range(40)]
+        for x in threads:
+            x.start()
+        for x in threads:
+            x.join(20)
+        self.assertEqual((len(got), lost), (200, []))
+
+    def test_a_busy_engine_is_reported_after_a_while(self):
+        go = threading.Event()
+        self.start(lambda r: go.wait(10) and {"ok": 1})
+        threads = [threading.Thread(target=pipe.ask, args=({},)) for _ in range(pipe.CONNECTIONS)]
+        for x in threads:
+            x.start()
+        time.sleep(0.3)
+        with mock.patch.object(pipe, "BUSY", 0.3), self.assertRaisesRegex(pipe.EngineOff, "busy"):
+            pipe.ask({})
+        go.set()
+        for x in threads:
+            x.join(10)
+
     def test_only_the_engine_and_the_web_page_may_open_it(self):
         self.start()
         handle = pipe._connect()
@@ -190,7 +220,7 @@ class TwoProcesses(unittest.TestCase):
             port = s.getsockname()[1]
         with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as other:
             with open(os.path.join(data, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"web_port": port, "web_bind": "local", "local_mailbox": False, "admin_login_code": False}, f)
+                json.dump({"web_port": port, "web_bind": "local"}, f)
             start = ("import sys, threading, pipe; pipe.NAME, pipe.OWNER, pipe.CLIENT = sys.argv[1], sys.argv[2], sys.argv[2];"
                      "stop = threading.Event();"
                      "threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start();")
@@ -218,7 +248,10 @@ class TwoProcesses(unittest.TestCase):
                         time.sleep(0.2)
                 csrf = lambda text: re.search(r'name="csrf" value="(\w+)"', text)[1]
                 get("/setup", csrf=csrf(html), pw="correct horse", pw2="correct horse")
-                get("/login", csrf=csrf(get("/login")), user="admin", pw="correct horse")
+                html = get("/login", csrf=csrf(get("/login")), user="admin", pw="correct horse")
+                key = re.search(r'Key: <b class="key">([A-Z2-7 ]+)<', html)[1].replace(" ", "")
+                html = get("/login/connect", csrf=csrf(html), code=totp.code(key, int(time.time() // 30)))
+                self.assertIn("Save your recovery codes", html)
                 html = get("/admin/devices")
                 self.assertIn("Edit devices", html)
                 self.assertIn("Saved 1 devices", get("/admin/devices", csrf=csrf(html), devices="this pc,127.0.0.1"))

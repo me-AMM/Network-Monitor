@@ -1,5 +1,4 @@
-"""One web server on ONE fixed port, with HTTPS (cheroot). Used by the monitoring website (web.py) and by the
-mailbox page (mail_web.py), so both get the same protections:
+"""One web server on ONE fixed port, with HTTPS (cheroot). Used by the web page (web.py):
 
 - one port only, bound with SO_EXCLUSIVEADDRUSE: no other program may share or take over the port (NM-SEC-01);
 - HTTPS with the app's self-signed certificate, TLS 1.2 or newer (NM-SEC-02);

@@ -1,10 +1,11 @@
 """Email alerts, the tray icon, settings, the monitor without a window and the Windows parts (ping, arp -a).
 No network, no nmap, no mail server and no window needed."""
+import testenv
 import ipaddress, json, os, smtplib, subprocess, threading
 
 from PIL import Image
 
-import discovery, engine_api, mailer, monitor, service, settings, shared, store, tray, users
+import app, discovery, engine_api, mailer, monitor, service, settings, shared, store, tray, users
 from testenv import TMP as tmp
 
 good = dict(settings.DEFAULTS, email_enabled=True, smtp_host="smtp.example.com", smtp_user="me@example.com",
@@ -129,7 +130,7 @@ def test_service_without_a_window(check):
           and ("devices",) in events)
     engine_api.API.svc = svc
     users.save("admin", "correct horse", "admin")
-    engine_api.API.login_code = False
+    testenv.password_is_enough()
     admin = {"ip": "127.0.0.1", "token": engine_api.local({"do": "login", "args": {"user": "admin", "pw": "correct horse"},
                                                            "ip": "127.0.0.1"})["ok"]["token"]}
     engine_api.local({"do": "save_devices", "args": {"devices": [("cam1", "10.0.0.5")]}, **admin})
@@ -217,3 +218,35 @@ def test_windows_parts(check):
           and pings[0][1].get("creationflags") == subprocess.CREATE_NO_WINDOW)
     check("only a reply with TTL counts as reachable ('Destination host unreachable' does not)",
           answers == ["reachable", "no_response", "no_response"])
+
+
+def test_the_web_page_is_not_a_mail_server(check):
+    check("the port goes in its own box", "Port box" in (mailer.problem_with(dict(good, smtp_host="127.0.0.1:587")) or ""))
+    check("the web page's own port is refused", "not a mail server" in (mailer.problem_with(dict(good, smtp_host="localhost", smtp_port=1717)) or ""))
+    check("a real mail server, a local relay on 587 and an IPv6 address are accepted",
+          all(mailer.problem_with(dict(good, smtp_host=h)) is None for h in ("smtp.gmail.com", "127.0.0.1", "fe80::1")))
+
+
+def test_web_addresses_open_through_explorer(check):
+    launched = []
+    _popen, _startfile = service.subprocess.Popen, getattr(service.os, "startfile", None)
+    service.subprocess.Popen = lambda args, **kw: launched.append(("explorer", args))
+    service.os.startfile = lambda p: launched.append(("startfile", p))
+    service.open_path("https://localhost:1717/")
+    service.open_path(tmp)
+    service.subprocess.Popen = _popen
+    if _startfile is None:
+        del service.os.startfile
+    else:
+        service.os.startfile = _startfile
+    check("a web address opens through explorer.exe; a folder still opens directly",
+          launched[0][0] == "explorer" and launched[0][1][0].lower().endswith("explorer.exe")
+          and launched[0][1][1] == "https://localhost:1717/" and launched[1] == ("startfile", tmp))
+
+
+def test_build_self_check(check):
+    out = os.path.join(tmp, "check.txt")
+    app.check_build(out)
+    report = open(out, encoding="utf-8").read()
+    check("the build self-check loads cryptography and makes a certificate (what broke in the 3.15 exe)",
+          "ok    HTTPS certificate (cryptography)" in report and "ok    web page (Flask)" in report)

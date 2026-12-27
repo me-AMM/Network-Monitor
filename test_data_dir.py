@@ -35,7 +35,7 @@ class Paths(unittest.TestCase):
     def test_every_runtime_path_is_in_the_data_folder(self):
         """Looks at every path constant of every module, so a new file cannot be forgotten."""
         wrong = []
-        for name in ("monitor", "settings", "web", "mail_web", "local_mail", "rules", "explain", "devices_io", "discovery",
+        for name in ("monitor", "settings", "web", "rules", "explain", "devices_io", "discovery",
                      "scanner", "scanflow", "scan_incidents", "service"):
             for key, value in vars(importlib.import_module(name)).items():
                 if (key.isupper() and isinstance(value, str) and os.path.isabs(value) and key not in ("BASE_DIR", "BUNDLE_DIR", "BUILTIN_FILE", "V420_FILE")

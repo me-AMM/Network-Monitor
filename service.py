@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import collections, os, queue, subprocess, threading, time
 
-import device_ids, devices_io, discovery, engine_api, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
+import device_ids, devices_io, discovery, engine_api, events, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
 
 try:
@@ -22,11 +22,6 @@ try:
 except Exception as _err:           # the monitor still works without the web page
     web = None
     shared.WEB["error"] = f"The web page is not available: {_err}"
-try:
-    import mail_web
-except Exception as _err:           # ... and without the mailbox page
-    mail_web = None
-    MAIL_WEB_ERROR = f"The mailbox page is not available: {_err}"
 
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
 INTEGRITY_EVERY = 3600          # seconds between automatic checks of the tamper-evident log
@@ -94,7 +89,7 @@ class Service:
         self.web_page = ""
         self.main_thread = None                 # the thread that calls pump()
         self.calls = queue.Queue()              # work from other threads (the web page), see do()
-        self.web_url = self.mailbox_url = ""
+        self.web_url = ""
         self.devices, self.load_problem = load_devices()
         self.ids_retry = None
         if self.devices:                       # an empty or unreadable list says nothing about the devices
@@ -121,14 +116,12 @@ class Service:
         monitor.LISTENERS.append(self._on_incident)
         events.audit("APP_STARTED", "engine", "engine", version="4")
         engine_api.API.svc = self
-        engine_api.API.login_code = self.cfg.get("admin_login_code", True)
         self.web_page = web_page
         if web_page == "here":
             self.start_web()
         elif web_page == "service":
             import pipe
             self.pipe = pipe.Server(engine_api.API.call)       # raises when another program has the name of the pipe
-        self.start_mailbox()
         if events.JOURNAL is not None:
             threading.Thread(target=self._integrity_loop, daemon=True, name="integrity").start()
         self.worker = MonitorWorker(self.devices, self.events)
@@ -165,28 +158,6 @@ class Service:
             timer.daemon = True
             timer.start()
 
-    def start_mailbox(self):
-        """The built-in mail server (local_mail.py): every alert email is kept in the local mailbox.
-        Then the mailbox page (mail_web.py), where other devices read it with the mailbox password."""
-        if not self.cfg["local_mailbox"]:
-            return
-        problem = local_mail.start(self.cfg["local_mail_port"])
-        if problem:
-            self.events.put(("alert", problem))
-            return
-        events.audit("LOCAL_MAILBOX_STARTED", "engine", "engine", address=local_mail.address())
-        if not self.cfg["mailbox_page"]:
-            return
-        if mail_web is None:
-            self.events.put(("alert", MAIL_WEB_ERROR))
-            return
-        problem = mail_web.start(self.cfg)
-        if problem:
-            self.events.put(("alert", problem))
-        else:
-            host = "localhost" if self.cfg["mailbox_page_bind"] == "local" else discovery.local_ip()
-            self.mailbox_url = mail_web.url(host)
-
     def stop(self):
         if not self.stopping.is_set():
             events.audit("APP_STOPPED", "engine", "engine")
@@ -202,9 +173,6 @@ class Service:
             self.pipe.stop()
         if web is not None:
             web.stop()
-        if mail_web is not None:
-            mail_web.stop()
-        local_mail.stop()
 
     def _emit(self, kind, *data):
         for fn in list(self.listeners):
@@ -227,7 +195,6 @@ class Service:
         self.cfg = dict(cfg)
         if new_page:
             self.restart_web()
-        engine_api.API.login_code = self.cfg.get("admin_login_code", True)       # works at once, no restart needed
         if changed:
             events.audit("SETTINGS_CHANGED", *_by(who), changed=changed)
 

@@ -13,17 +13,10 @@ DEFAULTS = {
     "smtp_password": "",            # or leave it empty and set the NETMON_SMTP_PASSWORD environment variable
     "mail_from": "",                # empty = use smtp_user
     "mail_to": "",                  # one or more addresses, separated by commas
-    # ---- the built-in mail server and local mailbox (local_mail.py). Changes apply after a restart.
-    "local_mailbox": True,          # start it with the app; every alert email is also kept in mailbox\
-    "local_mail_port": 2525,        # listens on 127.0.0.1 only (this PC); if the port is busy the mailbox stays off
-    "mailbox_page": True,           # the mailbox page (mail_web.py): other devices read the mailbox in a browser,
-    "mailbox_page_port": 1725,      # with its own password, on its own port, separate from the website
-    "mailbox_page_bind": "all",     # "all" = every network of this PC, "local" = this PC only
-    # ---- web page (security tasks NM-SEC-01 and NM-SEC-02). Changes apply after a restart.
+    # ---- web page (security tasks NM-SEC-01 and NM-SEC-02).
     "web_port": 1717,               # one fixed port; if it is busy the web page stays off (no other port is tried)
     "web_https": True,              # HTTPS with a self-signed certificate; off = viewer-only from other PCs
     "web_bind": "all",              # "all" = every network of this PC, "local" = this PC only
-    "admin_login_code": True,       # admins also type a one-time code sent to the local mailbox (applied at once)
 }
 
 
@@ -45,25 +38,12 @@ def load():
         data["web_port"] = DEFAULTS["web_port"]
     if data["web_bind"] not in ("all", "local"):
         data["web_bind"] = "all"
-    if not 1024 <= data["local_mail_port"] <= 65535 or data["local_mail_port"] == data["web_port"]:
-        data["local_mail_port"] = DEFAULTS["local_mail_port"]
-    if (not 1024 <= data["mailbox_page_port"] <= 65535
-            or data["mailbox_page_port"] in (data["web_port"], data["local_mail_port"])):
-        data["mailbox_page_port"] = DEFAULTS["mailbox_page_port"]
-    if data["mailbox_page_bind"] not in ("all", "local"):
-        data["mailbox_page_bind"] = "all"
     return data
 
 
 def port_problem(cfg):
-    """The three ports must be numbers from 1024 to 65535 and all different. Returns a problem as text, or None."""
-    ports = {"web page": cfg["web_port"], "mail server": cfg["local_mail_port"], "mailbox page": cfg["mailbox_page_port"]}
-    for name, port in ports.items():
-        if not isinstance(port, int) or not 1024 <= port <= 65535:
-            return f"The {name} port must be a number from 1024 to 65535."
-    if len(set(ports.values())) < len(ports):
-        return "The web page, mail server and mailbox page need three different ports."
-    return None
+    """Returns a problem as text, or None."""
+    return None if 1024 <= cfg["web_port"] <= 65535 else "The web page port must be a number from 1024 to 65535."
 
 
 def save(data):

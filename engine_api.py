@@ -8,14 +8,15 @@ and gets one of these back:
 The engine checks the password and the code itself, and it checks the token again on EVERY request. So someone who breaks into the
 web page process cannot read the database, the journal or a password hash, and cannot sign in without the password. What they could
 still do is misuse the session of an admin who is signed in at that moment: "ip" and "secure" are only what the web page says."""
-import csv, hashlib, hmac, io, json, os, secrets, sys, threading, time
+import csv, hashlib, io, json, os, secrets, threading, time
 
-import csv_safe, events, local_mail, monitor, rules, scanflow, settings, shared, users
+import csv_safe, events, monitor, rules, scanflow, settings, shared, totp, users
 
 ADMIN_IDLE = 15 * 60           # an admin session ends after 15 minutes without a click
 SESSION = 8 * 3600             # every session ends after 8 hours
-CODE_SECONDS = 5 * 60          # a sign-in code works this long, once
-CODE_TRIES = 5                 # wrong codes for one code before it is thrown away
+STEP_SECONDS = 5 * 60          # time to type the code after the password
+WRONG_FROM_ONE = 5             # wrong passwords or codes from one address: then it waits 5 minutes
+WRONG_FOR_ONE = 10             # wrong codes for one user from any address: then this user's codes wait 5 minutes
 LOOPBACK = ("127.0.0.1", "::1")
 ACTION_LOG = os.path.join(monitor.DATA_DIR, "admin_actions.log")
 FUNCTIONS = {}                 # name -> (function, role)
@@ -58,14 +59,10 @@ def _digest(text):
 class Api:
     def __init__(self):
         self.svc = None                   # the engine (service.Service)
-        self.login_code = True            # admins need the one-time code (Settings)
-        self.code_gap = 30                # at most one new code per user every 30 seconds
         self.lock = threading.RLock()
         self.sessions = {}                # digest of the token -> {user, role, ver, last, ends}
         self.fails = {}                   # ip -> [failed attempts, locked until]
-        self.codes = {}                   # id -> {user, ver, hash, ip, expires, tries}
-        self.last_sent = {}               # user -> time of the newest code
-        self.key = secrets.token_bytes(32)
+        self.steps = {}                   # id -> {user, ver, ip, expires, key}: the password was right, the code is still missing
 
     # ---- every request comes in here
     def call(self, request):
@@ -137,7 +134,7 @@ class Api:
     @allow()
     def hello(self, caller):
         """What every page needs: who is signed in, and is there an admin yet."""
-        return {"user": caller.user, "role": caller.role, "has_admin": users.has_admin(), "login_code": self.login_code}
+        return {"user": caller.user, "role": caller.role, "has_admin": users.has_admin()}
 
     @allow()
     def web_settings(self, caller):
@@ -167,36 +164,39 @@ class Api:
         if not isinstance(pw, str) or len(pw) < users.MIN_PASSWORD:
             raise Problem(f"Use at least {users.MIN_PASSWORD} characters.")
 
+    def _waits(self, who):
+        return self.fails.get(who, [0, 0])[1] > time.time()
+
     def _locked_out(self, caller):
-        if self.fails.get(caller.ip, [0, 0])[1] > time.time():
+        if self._waits(caller.ip):
             raise Problem("Too many attempts. Try again in a few minutes.")
 
-    def _failed(self, caller):
-        """Counts a wrong password or code. True when this address must wait now."""
+    def _failed(self, who, limit=WRONG_FROM_ONE):
+        """Counts a wrong password or code. who = an address, or "code:<user>". True when it must wait now."""
         with self.lock:
-            fails = self.fails.get(caller.ip, [0, 0])
+            fails = self.fails.get(who, [0, 0])
             fails[0] += 1
-            locked = fails[0] >= 5
-            self.fails[caller.ip] = [0, time.time() + 300] if locked else fails
+            locked = fails[0] >= limit
+            self.fails[who] = [0, time.time() + 300] if locked else fails
             return locked
 
     @allow()
     def login(self, caller, user, pw):
-        """Returns {"token"} or, for an admin, {"code": id of the second step}."""
+        """Returns {"token"} or, for an admin, {"step": id of the second step, "kind": "code" / "connect"}."""
         self._locked_out(caller)
         found = users.check(user, pw)
         if not found:
             # a password typed into the user name box must never reach the log
             name = user if user in users.load() else "unknown user"
-            events.audit("LOGIN_LOCKED" if self._failed(caller) else "LOGIN_FAILED", f"web:{name}", caller.source, result="fail")
+            events.audit("LOGIN_LOCKED" if self._failed(caller.ip) else "LOGIN_FAILED", f"web:{name}", caller.source, result="fail")
             raise Problem("Wrong user name or password.")
         if found["role"] == "admin" and not caller.secure:
             self.fails.pop(caller.ip, None)
             events.audit("LOGIN_REFUSED", f"web:{user}", caller.source, result="refused", reason="admin sign-in over plain HTTP")
             raise Problem("Admin sign-in needs HTTPS. Use the https:// address, or sign in on the monitoring PC itself. "
                           "If you typed the admin password on this page, change it.")
-        if found["role"] == "admin" and self.login_code:
-            return self._send_code(caller, user, found)
+        if self._needs_code(found):
+            return self._second_step(caller, user, found)
         self.fails.pop(caller.ip, None)
         return self._signed_in(caller, user, found, "none")
 
@@ -217,74 +217,118 @@ class Api:
             if self.sessions.pop(_digest(caller.token), None):
                 events.audit("LOGOUT", caller.who, caller.source)
 
-    # ---- the one-time sign-in code for admins, sent to the local mailbox
-    def _code_hash(self, code):
-        return hmac.new(self.key, code.encode(), hashlib.sha256).hexdigest()
+    # ---- the second step for admins: a code from the authenticator app (totp.py)
+    @staticmethod
+    def _needs_code(user):
+        return user["role"] == "admin"            # there is no setting to turn this off
 
-    def _send_code(self, caller, name, user):
-        """A new 6-digit code for this admin and this address. Every older code of this user stops working."""
-        def refuse(problem):
-            events.audit("LOGIN_REFUSED", f"web:{name}", caller.source, result="refused", reason=f"sign-in code not sent: {problem}")
-            raise Problem(f"Admin sign-in needs a one-time code, but it could not be sent: {problem}. "
-                          "The local mailbox must be on.")
-        if not local_mail.running():
-            refuse(local_mail.STATE["error"] or "the local mailbox is not running")
-        now, code, cid = time.time(), f"{secrets.randbelow(10 ** 6):06d}", secrets.token_urlsafe(16)
+    def _second_step(self, caller, name, user):
+        connected = bool(user.get("totp"))
+        if not connected and caller.ip not in LOOPBACK:            # else somebody with only the password could connect their own phone
+            events.audit("LOGIN_REFUSED", f"web:{name}", caller.source, result="refused", reason="no authenticator app connected yet")
+            raise Problem("Connect your authenticator app first: sign in once on the monitoring PC itself "
+                          f"({shared.web_url('localhost')}).")
+        sid, now = secrets.token_urlsafe(16), time.time()
         with self.lock:
-            too_soon = now - self.last_sent.get(name, 0) < self.code_gap
-            if not too_soon:
-                self.codes = {k: c for k, c in self.codes.items() if c["user"] != name and c["expires"] > now}
-                self.codes[cid] = {"user": name, "ver": user["ver"], "hash": self._code_hash(code), "ip": caller.ip,
-                                   "expires": now + CODE_SECONDS, "tries": 0}
-                self.last_sent[name] = now
-        if too_soon:
-            refuse(f"a code was sent less than {self.code_gap} seconds ago, wait a moment")
-        problem = local_mail.deliver(
-            "[Network Monitor] Sign-in code for the web page",
-            f"Sign-in code: {code}\n\n"
-            f"Someone typed the right password for \"{name}\" on the Network Monitor web page, from {caller.ip}, at {monitor.now()}.\n"
-            f"The code works once, for {CODE_SECONDS // 60} minutes, and only in that browser.\n\n"
-            f"If this was not you, someone knows the {name} password: change it now (web page > Passwords, or "
-            f"python app.py --set-password {name}).\n")
-        if problem:
-            self.codes.pop(cid, None)
-            refuse(problem)
-        events.audit("LOGIN_CODE_SENT", f"web:{name}", caller.source, to="local mailbox")
-        mail_web = sys.modules.get("mail_web")
-        return {"code": cid, "minutes": CODE_SECONDS // 60, "mailbox_port": mail_web.STATE["port"] if mail_web else None}
+            self.steps = {k: s for k, s in self.steps.items() if s["expires"] > now}
+            self.steps[sid] = {"user": name, "ver": user["ver"], "ip": caller.ip, "expires": now + STEP_SECONDS,
+                               "key": "" if connected else totp.new_key()}
+        return {"step": sid, "kind": "code" if connected else "connect"}
+
+    def _step(self, caller, sid):
+        """The half-finished sign-in, or None when it is over or belongs to another address."""
+        s = self.steps.get(sid) if isinstance(sid, str) else None
+        if s is None or s["ip"] != caller.ip or s["expires"] < time.time() or not caller.secure:
+            self.steps.pop(sid, None) if s else None
+            return None
+        return s
 
     @allow()
-    def login_code_step(self, caller, cid, code):
-        """Returns {"token"}, {"again": text} or {"over": "expired" / "locked" / "changed"}."""
+    def key_to_connect(self, caller, sid):
+        """The key for the phone. Only while connecting it, never again afterwards."""
         with self.lock:
-            c = self.codes.get(cid)
-            if c is None:
+            s = self._step(caller, sid)
+            return {"key": s["key"]} if s and s["key"] else None
+
+    @allow()
+    def login_code_step(self, caller, sid, code):
+        """Returns {"token"} (with "recovery" codes after connecting), {"again": text} or {"over": "expired" / "locked" / "changed"}."""
+        with self.lock:
+            s = self._step(caller, sid)
+            if s is None:
                 return {"over": "expired"}
-            if c["ip"] != caller.ip or c["expires"] < time.time() or not caller.secure:
-                self.codes.pop(cid)
-                events.audit("LOGIN_CODE_EXPIRED", f"web:{c['user']}", caller.source, result="fail")
-                return {"over": "expired"}
-            self._locked_out(caller)
-            if not hmac.compare_digest(self._code_hash("".join(code.split())), c["hash"]):
-                c["tries"] += 1
-                locked = self._failed(caller) or c["tries"] >= CODE_TRIES
-                events.audit("LOGIN_CODE_LOCKED" if locked else "LOGIN_CODE_FAILED", f"web:{c['user']}", caller.source, result="fail")
-                if locked:
-                    self.codes.pop(cid)
-                    return {"over": "locked"}
-                return {"again": "Wrong code."}
-            self.codes.pop(cid)
-            self.fails.pop(caller.ip, None)
-            user = users.load().get(c["user"])
-            if user is None or user["ver"] != c["ver"] or user["role"] != "admin":
+            name = s["user"]
+            if self._waits(caller.ip) or self._waits(f"code:{name}"):
+                self.steps.pop(sid)
+                return {"over": "locked"}
+            user = users.load().get(name)
+            if user is None or user["ver"] != s["ver"]:
+                self.steps.pop(sid)
                 return {"over": "changed"}
-            return self._signed_in(caller, c["user"], user, "one-time code from the local mailbox")
+            counter = totp.find(s["key"], code) if s["key"] else None
+            how = ("new authenticator app" if counter else None) if s["key"] else users.use_code(name, code)
+            if not how:
+                locked = self._failed(caller.ip) | self._failed(f"code:{name}", WRONG_FOR_ONE)          # | : count both
+                events.audit("LOGIN_CODE_LOCKED" if locked else "LOGIN_CODE_FAILED", f"web:{name}", caller.source, result="fail")
+                if locked:
+                    self.steps.pop(sid)
+                    return {"over": "locked"}
+                return {"again": "Wrong code. Every code works only once, so wait for the next one. If it keeps failing, check that "
+                                 "the clocks of the phone and of the monitoring PC are right."}
+            self.steps.pop(sid)
+            answer = {}
+            if s["key"]:
+                answer["recovery"] = users.connect_app(name, s["key"], counter)
+                events.audit("AUTHENTICATOR_CONNECTED", f"web:{name}", caller.source, target=name)
+            for who in (caller.ip, f"code:{name}"):
+                self.fails.pop(who, None)
+            user = users.load()[name]
+            if how == "recovery code":
+                self._tell(f"A recovery code of {name} was used to sign in from {caller.ip}. {len(user['recovery'])} are left. "
+                           "If this was not you, change the password now.")
+            return dict(answer, **self._signed_in(caller, name, user, how))
 
     @allow()
-    def login_cancel(self, caller, cid):
+    def login_cancel(self, caller, sid):
         with self.lock:
-            if cid in self.codes and self.codes[cid]["ip"] == caller.ip:
-                self.codes.pop(cid)
+            if self._step(caller, sid):
+                self.steps.pop(sid)
+
+    def _tell(self, text):
+        """Shown on the Devices page and sent by email when that is on."""
+        if self.svc:
+            self.svc.events.put(("alert", text))
+            self.svc.mailer.notify(text)
+
+    @allow("admin")
+    def recovery_left(self, caller):
+        return len(users.load()[caller.user].get("recovery", []))
+
+    @allow("admin")
+    def new_recovery_codes(self, caller, code):
+        """The old ones stop working. Needs a new code from the app, so an open browser alone is not enough."""
+        with self.lock:
+            self._locked_out(caller)
+            if self._waits(f"code:{caller.user}"):
+                raise Problem("Too many wrong codes. Try again in a few minutes.")
+            if users.use_code(caller.user, code) != "authenticator app":
+                self._failed(caller.ip)
+                self._failed(f"code:{caller.user}", WRONG_FOR_ONE)
+                events.audit("RECOVERY_CODES_REFUSED", caller.who, caller.source, result="fail")
+                raise Problem("Wrong code. Type a new code from the authenticator app.")
+            codes = users.new_recovery_codes(caller.user)
+        events.audit("RECOVERY_CODES_RENEWED", caller.who, caller.source, target=caller.user)
+        return codes
+
+    def reset_admin(self, pw, who, source):
+        """Forgotten password or lost phone. Only for the window and the command line on this PC, never for the web page."""
+        self._good_password(pw)
+        with self.lock:
+            users.save("admin", pw, "admin")
+            users.disconnect_app("admin")
+            self.fails.clear()
+            self.steps.clear()
+        events.audit("ADMIN_SIGN_IN_RESET", who or events.desktop_actor(), source, target="admin")
 
     # ---- what the pages show
     @allow("viewer")

@@ -120,7 +120,7 @@ def check_csrf():
 
 @app.before_request
 def who_is_it():
-    """g.user = {"user", "role", "has_admin", "login_code"}, from the engine."""
+    """g.user = {"user", "role", "has_admin"}, from the engine."""
     if request.endpoint in ASSETS:
         return None  # static assets must not extend an authenticated session
     g.user = ask("hello")
@@ -232,7 +232,7 @@ def login():
                 return signed_in(answer["token"])
             session.clear()
             session.update(step=answer, csrf=secrets.token_hex(16))
-            return redirect("/login/code")
+            return redirect("/login/connect" if answer["kind"] == "connect" else "/login/code")
         except Problem as e:
             error = str(e)
     return page("""<div class="card"><h2>Log in</h2><form method="post"><input type="hidden" name="csrf" value="{{ token }}">
@@ -240,57 +240,80 @@ def login():
 <p class="err">{{ error }}</p><button class="pri">Log in</button></form>
 {% if secure %}<p class="mu" style="font-size:12px">{% if https %}Encrypted connection (HTTPS). The first time, compare the certificate
 fingerprint in your browser with the one in the Network Monitor window on the monitoring PC.{% else %}You are on the monitoring PC itself, so nothing
-crosses the network.{% endif %}{% if code %} Admins then type a one-time code
-that is sent to the local mailbox.{% endif %}</p>
+crosses the network.{% endif %} Admins then type a code from their authenticator app.</p>
 {% else %}<p class="err" style="font-size:13px"><b>Viewer sign-in only.</b> This page is not encrypted, so admin sign-in
 is turned off here. Admins: use the https:// address, or the monitoring PC itself.</p>{% endif %}</div>""",
                 error=error or LOGIN_NOTES.get(request.args.get("idle") and "idle" or request.args.get("code"), ""),
-                secure=secure_enough(), https=request.is_secure, code=g.user["login_code"])
+                secure=secure_enough(), https=request.is_secure)
 
 
 LOGIN_NOTES = {"idle": "You were signed out after 15 minutes without activity.",
-               "expired": "The sign-in code expired or was replaced. Sign in again to get a new one.",
+               "expired": "That took too long. Sign in again.",
                "locked": "Too many wrong codes. Try again in a few minutes.",
                "changed": "The password changed while you were signing in. Sign in again."}
 
 
-def _where_to_read(port):
-    """Where the admin finds the code."""
-    host = request.host
-    host = host[:host.index("]") + 1] if host.startswith("[") else host.split(":")[0]
-    return f"the mailbox page https://{host}:{port} (mailbox password)" if port else "the mailbox folder"
+def _second_step(kind):
+    """Sends the typed code to the engine. Returns (a page to show or None, error text)."""
+    step = session.get("step")
+    if not step or step["kind"] != kind:
+        return redirect("/login"), ""
+    if request.method != "POST":
+        return None, ""
+    try:
+        answer = ask("login_code_step", sid=step["step"], code=request.form.get("code", ""))
+    except Problem as e:
+        return None, str(e)
+    if "token" in answer:
+        done = signed_in(answer["token"])
+        return (recovery_page(answer["recovery"]) if "recovery" in answer else done), ""
+    if "over" in answer:
+        session.pop("step")
+        return redirect("/login?code=" + answer["over"]), ""
+    return None, answer["again"]
+
+
+CODE_FORM = """<form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label for="code">Code</label>
+<input id="code" name="code" autocomplete="one-time-code" maxlength="20" autofocus>
+<p class="err">{{ error }}</p><button class="pri">Sign in</button></form>
+<form method="post" action="/login/cancel" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ token }}"><button>Cancel</button></form></div>"""
 
 
 @app.route("/login/code", methods=["GET", "POST"])
 def login_code():
-    step, error = session.get("step"), ""
-    if not step:
-        return redirect("/login")
-    if request.method == "POST":
-        try:
-            answer = ask("login_code_step", cid=step["code"], code=request.form.get("code", ""))
-            if "token" in answer:
-                return signed_in(answer["token"])
-            if "over" in answer:
-                session.pop("step")
-                return redirect("/login?code=" + answer["over"])
-            error = answer["again"]
-        except Problem as e:
-            error = str(e)
-    return page("""<div class="card"><h2>Enter the sign-in code</h2><p class="mu">The password was right. A 6-digit code was
-sent to the local mailbox: read it in {{ where }}. It works once, for {{ minutes }} minutes.</p>
-<form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label>Sign-in code</label>
-<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" autofocus>
-<p class="err">{{ error }}</p><button class="pri">Sign in</button></form>
-<form method="post" action="/login/cancel" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ token }}">
-<button>Cancel</button></form></div>""", error=error, where=_where_to_read(step.get("mailbox_port")), minutes=step["minutes"])
+    answer, error = _second_step("code")
+    return answer or page("""<div class="card"><h2>Enter the code</h2><p class="mu">Open the authenticator app on your phone and type the
+6 digits for <b>Network Monitor</b>. Phone lost? Type one of your recovery codes.</p>""" + CODE_FORM, error=error)
+
+
+@app.route("/login/connect", methods=["GET", "POST"])
+def login_connect():
+    answer, error = _second_step("connect")
+    if answer:
+        return answer
+    key = ask("key_to_connect", sid=session["step"]["step"])
+    if not key:
+        return redirect("/login?code=expired")
+    return page("""<div class="card"><h2>Connect your authenticator app</h2><p class="mu">From now on, admins need their password and a code
+from an app on their phone, for example Google Authenticator, Microsoft Authenticator or Aegis.</p>
+<ol><li>In the app choose <b>Add account</b>, then <b>Enter a setup key</b>.</li><li>Account name: <b>Network Monitor</b></li>
+<li>Key: <b class="key">{{ groups }}</b></li><li>Type of key: <b>Time based</b></li></ol>
+<p class="mu">Then type the 6 digits that the app shows. Do not send this key to anybody.</p>""" + CODE_FORM,
+                error=error, groups=" ".join(key["key"][i:i + 4] for i in range(0, len(key["key"]), 4)))
+
+
+def recovery_page(codes):
+    """Shown once: the engine keeps only hashes of these codes."""
+    return page("""<div class="card"><h2>Save your recovery codes</h2><p>Each code works once, in place of the app, when your phone is lost.
+<b>They are shown only now.</b> Print them or put them in your password manager, not on the phone.</p>
+<pre class="key">{{ codes|join('\n') }}</pre><a class="btn primary" href="/">I saved them</a></div>""", codes=codes)
 
 
 @app.route("/login/cancel", methods=["POST"])
 def login_cancel():
     step = session.pop("step", None)
     if step:
-        ask("login_cancel", cid=step["code"])
+        ask("login_cancel", sid=step["step"])
     return redirect("/login")
 
 
@@ -493,7 +516,12 @@ and at the operating system. {{ covered }} known risky services and ports are co
 @need("admin")
 def users():
     msg = err = ""
-    if request.method == "POST":
+    if request.method == "POST" and request.form.get("what") == "recovery":
+        try:
+            return recovery_page(ask("new_recovery_codes", code=request.form.get("code", "")))
+        except Problem as e:
+            err = str(e)
+    elif request.method == "POST":
         who = request.form.get("who", "")
         try:
             ask("set_password", who=who, pw=request.form.get("pw", ""))
@@ -503,7 +531,13 @@ def users():
     return page("""<div class="card"><h2>Passwords</h2><p class="mu">The <b>viewer</b> user can only see whether devices are up or down.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label>User</label>
 <select name="who"><option>viewer</option><option>admin</option></select><label>New password</label><input type="password" name="pw">
-<p class="err">{{ err }}</p><p class="okmsg">{{ msg }}</p><button class="pri">Save password</button></form></div>""", tab="users", msg=msg, err=err)
+<p class="err">{{ err }}</p><p class="okmsg">{{ msg }}</p><button class="pri">Save password</button></form></div>
+<div class="card" style="margin-top:14px"><h3>Recovery codes</h3><p class="mu">{{ left }} left. New codes replace the old ones.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ token }}"><label for="code">A new code from the authenticator app</label>
+<input id="code" name="code" autocomplete="one-time-code" maxlength="20"><button name="what" value="recovery">Make new recovery codes</button></form>
+<p class="mu">New phone, or password forgotten? Use "Reset the admin sign-in" in the Network Monitor window on the monitoring PC
+(when it runs as a Windows service, stop the service first).</p></div>""",
+                tab="users", msg=msg, err=err, left=ask("recovery_left"))
 
 
 # ---------------------------------------------------------------- start

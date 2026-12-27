@@ -41,7 +41,7 @@ def admin():
     """A browser in which the admin is signed in to the web page."""
     users.save("admin", "correct horse", "admin")
     engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
-    engine_api.API.login_code = False      # the admin's one-time sign-in code is checked in test_mailbox.py
+    testenv.password_is_enough()
     c = web.app.test_client()
     c.post("/login", data={"csrf": token(c), "user": "admin", "pw": "correct horse"})
     return c

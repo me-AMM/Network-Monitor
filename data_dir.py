@@ -200,7 +200,7 @@ def prepare(program=None, data=DATA_DIR, installed=INSTALLED):
 
 
 ADVICE = ("Your data moved to a private folder and the web page has a new key and certificate, because every Windows user of "
-          "this PC could read the old files. Please set new passwords: admin, viewer, mailbox, and the email account if "
+          "this PC could read the old files. Please set new passwords: admin, viewer, and the email account if "
           "its password was saved here.")
 
 

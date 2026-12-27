@@ -7,7 +7,7 @@ Without a window:      python app.py --headless   (pings, quick scans and the we
 Test the email:        python app.py --test-email
 Allow scans:           python app.py --headless --allow-scans   (the one-time scan permission, for a server)
 Web passwords:         python app.py --set-password admin       (or viewer; handy on a server without a screen)
-Mailbox password:      python app.py --set-password mailbox     (the separate mailbox page, port 1725)
+Lost phone:            python app.py --reset-admin              (new admin password, then connect a new authenticator app)
 HTTPS certificate:     python app.py --show-fingerprint         (compare it with the browser's certificate details)
                        python app.py --new-certificate          (after the PC got a new IP address)
 
@@ -23,7 +23,7 @@ if "--web-service" in sys.argv[1:]:                 # the web page's own process
     import web_service
     sys.exit(web_service.host())
 
-import data_dir, events, keystore, local_mail, mailer, monitor, old_files, scanner, settings, shared, store, users      # noqa: E402
+import data_dir, events, keystore, mailer, monitor, old_files, scanner, settings, shared, store, users      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
 
 
@@ -39,8 +39,10 @@ def parse_args():
     p.add_argument("--allow-scans", action="store_true",
                    help="give the one-time permission to scan (only for devices you own or may test)")
     p.add_argument("--test-email", action="store_true", help="send a test email with the saved settings")
-    p.add_argument("--set-password", choices=["admin", "viewer", "mailbox"], metavar="admin|viewer|mailbox",
-                   help="set the web page password for admin or viewer, or the mailbox page password, then exit")
+    p.add_argument("--set-password", choices=["admin", "viewer"], metavar="admin|viewer",
+                   help="set the web page password for admin or viewer, then exit")
+    p.add_argument("--reset-admin", action="store_true",
+                   help="new admin password, and disconnect the authenticator app (lost phone), then exit")
     p.add_argument("--show-fingerprint", action="store_true", help="print the HTTPS certificate fingerprint, then exit")
     p.add_argument("--new-certificate", action="store_true", help="make a new HTTPS certificate, then exit")
     p.add_argument("--service", action="store_true", help=argparse.SUPPRESS)  # started by Windows only (winservice.py)
@@ -77,8 +79,6 @@ def check_build(out_file):
         ("database (SQLite)", lambda d: check_database(os.path.join(d, "t.db"))),
         ("web page (Flask)", lambda d: __import__("web")),
         ("web page service", lambda d: (__import__("web_service"), __import__("pipe"))),
-        ("mailbox page", lambda d: __import__("mail_web")),
-        ("mail server (aiosmtpd)", lambda d: __import__("aiosmtpd.controller")),
         ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
         ("tray icon (pystray)", lambda d: __import__("pystray._win32")),
         ("Windows service (pywin32)", lambda d: (__import__("winservice"), __import__("win32timezone"))),
@@ -175,32 +175,24 @@ def prepare_for_setup(out_file):
     return code
 
 
-def set_password(who):
+def set_password(who, reset=False):
     import getpass
-    try:
-        page = __import__("mail_web") if who == "mailbox" else users
-    except Exception as e:
-        say(f"The {'mailbox' if who == 'mailbox' else 'web'} page is not available ({e}). Run build.bat first.")
-        return 1
-    pw = getpass.getpass("New mailbox password: " if who == "mailbox" else f"New web password for {who}: ")
-    if len(pw) < page.MIN_PASSWORD:
-        say(f"Use at least {page.MIN_PASSWORD} characters. Nothing was changed.")
+    pw = getpass.getpass(f"New web password for {who}: ")
+    if len(pw) < users.MIN_PASSWORD:
+        say(f"Use at least {users.MIN_PASSWORD} characters. Nothing was changed.")
         return 1
     if getpass.getpass("Type it again: ") != pw:
         say("The two passwords do not match. Nothing was changed.")
         return 1
-    if who == "mailbox":
-        page.save_password(pw)
-    else:
-        users.save(who, pw, who)
+    users.save(who, pw, who)
+    if reset:
+        users.disconnect_app(who)
     if take_lock():                     # only when the app is not running: the journal has one writer
         events.init(monitor.DATA_DIR, monitor.get_all_incidents)
-        events.audit("PASSWORD_CHANGED", f"cli:{getpass.getuser()}", "command line", target=who)
-    if who == "mailbox":
-        say("The mailbox password was saved. Other devices sign in to the mailbox page with it (port "
-            f"{settings.load()['mailbox_page_port']}).")
-    else:
-        say(f"The {who} password was saved. Sign in on the web page with the user name {who}.")
+        events.audit("ADMIN_SIGN_IN_RESET" if reset else "PASSWORD_CHANGED", f"cli:{getpass.getuser()}", "command line", target=who)
+    say(f"The {who} password was saved. Sign in on the web page with the user name {who}.")
+    if reset:
+        say("The authenticator app was disconnected. Sign in on this PC to connect a new one.")
     return 0
 
 
@@ -334,28 +326,10 @@ def run_headless(svc, allow_scans):
         say(f"  Email alerts:   to {svc.cfg['mail_to']}" if not problem else f"  Email alerts:   ON, but {problem}")
     else:
         say("  Email alerts:   off (see docs/USER_GUIDE.txt)")
-    if not svc.cfg["local_mailbox"]:
-        say("  Local mailbox:  off (see Settings)")
-    elif local_mail.running():
-        say(f"  Local mailbox:  mail server on {local_mail.address()} (this PC only). Every alert is kept there,")
-        say("                  as .eml files in the mailbox folder.")
-        if svc.mailbox_url:
-            say(f"  Mailbox page:   {svc.mailbox_url}   (its own password, separate from the web page)")
-            import mail_web
-            if not mail_web.has_password():
-                say("                  Set its password first:  python app.py --set-password mailbox")
-        elif svc.cfg["mailbox_page"]:
-            say(f"  Mailbox page:   {(service.mail_web.STATE['error'] if service.mail_web else service.MAIL_WEB_ERROR) or 'not running'}")
-        else:
-            say("  Mailbox page:   off (see Settings)")
-    else:
-        say(f"  Local mailbox:  {local_mail.STATE['error']}")
-    if shared.WEB["port"] and svc.cfg["admin_login_code"]:
-        if local_mail.running():
-            say("  Admin sign-in:  password, then a one-time code sent to the local mailbox")
-        else:
-            say("  Admin sign-in:  NOT possible on the web page: its one-time code needs the local mailbox.")
-            say("                  Switch on the local mailbox in Settings, or the admin sign-in code off.")
+    if shared.WEB["port"]:
+        connected = users.load().get("admin", {}).get("totp")
+        say("  Admin sign-in:  password, then a code from the authenticator app"
+            + ("" if connected else " (connect it at the first sign-in, on this computer)"))
     say(f"  nmap: {yes(scanner.find_nmap())}   full scan rights (Administrator): {yes(scanner.is_admin())}")
     say(f"  Files are saved in {monitor.DATA_DIR}")
     if events.JOURNAL is not None:
@@ -408,8 +382,8 @@ def main():
             say(text) if args.headless else show_message(text)
             return 5
     cfg = settings.load()
-    if args.set_password:
-        return set_password(args.set_password)
+    if args.set_password or args.reset_admin:
+        return set_password(args.set_password or "admin", args.reset_admin)
     if args.test_email:
         say("Sending a test email ...")
         problem = mailer.send_test(cfg)

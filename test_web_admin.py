@@ -22,7 +22,7 @@ class Admin(unittest.TestCase):
         events.init(testenv.TMP, monitor.get_all_incidents)
         service.write_devices(DEVICES)
         self.svc = engine_api.API.svc = service.Service(dict(settings.DEFAULTS))
-        engine_api.API.login_code = False
+        testenv.password_is_enough()
         users.save("admin", "correct horse", "admin")
         self.c = web.app.test_client()
         self.csrf = re.search(r'name="csrf" value="(\w+)"', self.c.get("/login").get_data(as_text=True))[1]
@@ -192,7 +192,7 @@ class Admin(unittest.TestCase):
 
     def test_only_listed_settings_can_change(self):
         token = engine_api.API.call({"do": "login", "args": {"user": "admin", "pw": "correct horse"}, "ip": "127.0.0.1"})["ok"]["token"]
-        for values in ({"smtp_password": "x"}, {"admin_login_code": False}, {"web_port": True}, {"web_https": "no"}, {"made_up": 1}):
+        for values in ({"smtp_password": "x"}, {"batch": False}, {"web_port": True}, {"web_https": "no"}, {"made_up": 1}):
             answer = engine_api.local({"do": "save_settings", "args": {"values": values}, "token": token, "ip": "127.0.0.1"})
             self.assertIn("cannot be used", answer["error"], values)
 

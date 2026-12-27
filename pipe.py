@@ -5,7 +5,7 @@ A named pipe exists only inside this PC. One request is one connection: 4 bytes 
 - The web page's account cannot offer a pipe with this name itself, and the engine refuses to start when the name is taken.
 - The web page checks that the pipe belongs to SYSTEM before it sends anything: otherwise another program could pretend to be
   the engine while the engine is off, and collect passwords."""
-import json, struct, threading
+import json, struct, threading, time
 
 import pywintypes, win32file, win32pipe, win32security, winerror
 
@@ -14,6 +14,7 @@ from data_dir import WEB_ACCOUNT
 NAME = r"\\.\pipe\NetworkMonitorEngine"
 MAX_REQUEST, MAX_ANSWER = 8 * 1024 * 1024, 64 * 1024 * 1024
 CONNECTIONS = 8                                # as many as the web page has threads
+BUSY = 15                                      # seconds to wait for a free connection
 _USE = 0x12019B                                # read and write, but not FILE_CREATE_PIPE_INSTANCE (0x4)
 _PIPE_REJECT_REMOTE_CLIENTS, _FIRST_INSTANCE = 0x8, 0x80000
 _SQOS_IDENTIFICATION = 0x100000 | 0x10000      # the engine may see who we are, not act as us
@@ -91,14 +92,22 @@ class Server:
 
 
 def _connect():
-    for _ in range(3):
+    """Waits for a free connection. Another request can take it first, so it tries again until BUSY seconds are over."""
+    end = time.monotonic() + BUSY
+    while True:
         try:
             return win32file.CreateFile(NAME, _USE, 0, None, win32file.OPEN_EXISTING, _SQOS_IDENTIFICATION, None)
         except pywintypes.error as e:
             if e.winerror != winerror.ERROR_PIPE_BUSY:
                 raise
-        win32pipe.WaitNamedPipe(NAME, 5000)
-    raise EngineOff("The engine is busy.")
+        left = end - time.monotonic()
+        if left <= 0:
+            raise EngineOff("The engine is busy.")
+        try:
+            win32pipe.WaitNamedPipe(NAME, max(1, int(left * 1000)))
+        except pywintypes.error as e:
+            if e.winerror != winerror.ERROR_SEM_TIMEOUT:
+                raise
 
 
 def ask(request):
