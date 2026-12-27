@@ -5,3 +5,7 @@
 *.iss text eol=crlf
 *.png binary
 *.ico binary
+
+lab/device.sh text eol=lf
+lab/Dockerfile text eol=lf
+lab/compose.yaml text eol=lf

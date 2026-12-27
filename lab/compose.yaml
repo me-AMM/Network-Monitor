@@ -1,0 +1,64 @@
+# The lab: 16 small devices and one scanner on a network of their own.
+#   internal: true   no way out to your network or the internet
+#   no "ports:"      nothing is opened on your PC, so only the scanner container can reach the devices
+# Start:   docker compose -f lab/compose.yaml up -d --build
+# Remove:  docker compose -f lab/compose.yaml down --rmi all --volumes
+name: netmon-lab
+
+x-device: &device
+  build: {context: ., target: services}
+  image: netmon-lab-services
+  init: true
+  mem_limit: 128m
+
+networks:
+  lab:
+    internal: true
+    ipam: {config: [{subnet: 172.30.76.0/24}]}
+
+services:
+  scanner:
+    build: {context: ., target: scanner}
+    image: netmon-lab-scanner
+    init: true
+    networks: {lab: {ipv4_address: 172.30.76.2}}
+
+  # risky services on their usual port
+  old-router: {<<: *device, command: [sh, /device.sh, telnet, "23", ftp, "21"], networks: {lab: {ipv4_address: 172.30.76.11}}}
+  cache: {<<: *device, command: [sh, /device.sh, redis, "6379"], networks: {lab: {ipv4_address: 172.30.76.12}}}
+  memcached:
+    image: memcached:1-alpine
+    command: [memcached, -m, "16", -U, "11211"]
+    networks: {lab: {ipv4_address: 172.30.76.13}}
+  iot:
+    image: eclipse-mosquitto:2
+    command: [sh, -c, "printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/m.conf; exec mosquitto -c /tmp/m.conf"]
+    networks: {lab: {ipv4_address: 172.30.76.14}}
+  backup: {<<: *device, command: [sh, /device.sh, rsync, "873"], networks: {lab: {ipv4_address: 172.30.76.15}}}
+  switch: {<<: *device, command: [sh, /device.sh, snmp, "161", tftp, "69"], networks: {lab: {ipv4_address: 172.30.76.16}}}
+
+  # risky services on unusual ports
+  odd-ports: {<<: *device, command: [sh, /device.sh, telnet, "8000", ftp, "8888", redis, "8081"], networks: {lab: {ipv4_address: 172.30.76.21}}}
+  hidden: {<<: *device, command: [sh, /device.sh, redis, "47379"], networks: {lab: {ipv4_address: 172.30.76.22}}}
+
+  # an old version, and devices that must stay quiet
+  old-web:
+    image: httpd:2.4.49
+    networks: {lab: {ipv4_address: 172.30.76.31}}
+  new-web:
+    image: httpd:2.4
+    networks: {lab: {ipv4_address: 172.30.76.32}}
+  web-on-23:
+    image: nginx:stable-alpine
+    command: [sh, -c, "sed -i 's/listen  *80;/listen 23;/' /etc/nginx/conf.d/default.conf; exec nginx -g 'daemon off;'"]
+    networks: {lab: {ipv4_address: 172.30.76.33}}
+  web-on-9200:
+    image: nginx:stable-alpine
+    command: [sh, -c, "sed -i 's/listen  *80;/listen 9200;/' /etc/nginx/conf.d/default.conf; exec nginx -g 'daemon off;'"]
+    networks: {lab: {ipv4_address: 172.30.76.34}}
+  ssh: {<<: *device, command: [sh, /device.sh, ssh, "22"], networks: {lab: {ipv4_address: 172.30.76.35}}}
+  closed: {<<: *device, command: [sh, /device.sh, closed], networks: {lab: {ipv4_address: 172.30.76.36}}}
+  firewalled: {<<: *device, cap_add: [NET_ADMIN], command: [sh, /device.sh, drop], networks: {lab: {ipv4_address: 172.30.76.37}}}
+
+  # open, but says nothing
+  silent-23: {<<: *device, command: [sh, /device.sh, silent, "23"], networks: {lab: {ipv4_address: 172.30.76.38}}}

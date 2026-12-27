@@ -1,0 +1,22 @@
+device,ip,protocol,port,expect,words,note
+old-router,172.30.76.11,tcp,23,incident,telnet,Telnet
+old-router,172.30.76.11,tcp,21,incident,ftp,FTP
+cache,172.30.76.12,tcp,6379,incident,redis,Redis without a password
+memcached,172.30.76.13,tcp,11211,incident,memcached,Memcached
+memcached,172.30.76.13,udp,11211,incident,memcached,Memcached over UDP
+iot,172.30.76.14,tcp,1883,incident,mqtt,MQTT without a password
+backup,172.30.76.15,tcp,873,incident,rsync,rsync
+switch,172.30.76.16,udp,161,incident,snmp,SNMP with the community string public
+switch,172.30.76.16,udp,69,incident,tftp,TFTP
+odd-ports,172.30.76.21,tcp,8000,incident,telnet,Telnet on an unusual port
+odd-ports,172.30.76.21,tcp,8888,incident,ftp,FTP on an unusual port
+odd-ports,172.30.76.21,tcp,8081,incident,redis,Redis on an unusual port
+hidden,172.30.76.22,tcp,47379,incident,redis,Redis on a port that no scan looks at. We expect to miss it
+old-web,172.30.76.31,tcp,80,cve,CVE-2021-41773,Apache 2.4.49: no incident but a CVE hint
+new-web,172.30.76.32,tcp,80,quiet,,current Apache
+web-on-23,172.30.76.33,tcp,23,quiet,,a web page on the Telnet port
+web-on-9200,172.30.76.34,tcp,9200,quiet,,a web page on the Elasticsearch port. We expect a false alarm
+ssh,172.30.76.35,tcp,22,quiet,,current SSH
+closed,172.30.76.36,,,quiet,,no open ports
+firewalled,172.30.76.37,,,quiet,,drops every packet. Shows what silence costs in time
+silent-23,172.30.76.38,tcp,23,unclear,,open but says nothing. Counted apart
