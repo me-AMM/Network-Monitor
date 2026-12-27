@@ -1,6 +1,6 @@
 """python test_data_dir.py  - runtime data lives in the private data folder (Phase 1, bug 1).
-Uses a made-up 4.2.0 installation in a temporary folder. It never changes permissions: the icacls commands are
-only recorded here. The real permissions must be checked on a real installation (docs/EXPLAIN.md, manual tests)."""
+Uses a made-up 4.2.0 installation in a temporary folder. In the class Migration the permissions are only
+recorded. RealPermissions sets them for real on a temporary folder."""
 import testenv                                                      # first: keeps the tests away from real data
 import hashlib, importlib, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -91,7 +91,8 @@ class Migration(unittest.TestCase):
         return {n: open(os.path.join(folder, n)).read() for n in os.listdir(folder)}
 
     def prepare_web(self, allowed=True):
-        with mock.patch.object(data_dir, "is_private", lambda p, also=(): bool(also) and allowed and len(self.icacls) > 2):
+        with mock.patch.object(data_dir, "is_private", lambda p, also=(): bool(also) and allowed and len(self.icacls) > 2), \
+                mock.patch.object(data_dir, "_allow_web_account", lambda p: self.icacls.append((p, "web account"))):
             data_dir.prepare_web(self.data, os.path.join(self.program, "web"), installed=True)
 
     def test_the_web_page_keeps_its_certificate_in_its_own_folder(self):
@@ -102,9 +103,6 @@ class Migration(unittest.TestCase):
         self.write("web\\web_key.pem", "new")                       # made later by the web page itself
         self.prepare_web()
         self.assertEqual(self.web_files()["web_key.pem"], "new")
-        text = " ".join(" ".join(c) for c in self.icacls)
-        self.assertIn(f"*{data_dir.WEB_ACCOUNT}:(OI)(CI)M", text)
-        self.assertNotIn("S-1-5-32-545", text)                      # Users
 
     def test_no_key_goes_into_a_folder_that_is_not_protected(self):
         self.write("data\\web_key.pem", "key")
@@ -215,6 +213,34 @@ class Private(unittest.TestCase):
     def test_a_normal_folder_is_not_private(self):
         self.assertIsNotNone(data_dir, "there is no protected data folder")
         self.assertFalse(data_dir.is_private(testenv.TMP))          # reads the real permissions, changes nothing
+
+
+class RealPermissions(unittest.TestCase):
+    """Nothing is faked here, so a command that Windows refuses is noticed."""
+    def setUp(self):
+        self.base = tempfile.mkdtemp()
+        self.web, self.data = os.path.join(self.base, "web"), os.path.join(self.base, "data")
+        os.makedirs(self.data)
+        self.addCleanup(shutil.rmtree, self.base)
+        self.addCleanup(subprocess.run, ["icacls", self.web, "/reset", "/Q"], capture_output=True)
+
+    def test_the_web_folder_is_locked_before_its_account_exists(self):
+        """On a first installation, the setup makes the services only after this step."""
+        account = data_dir.service_sid("NetmonTestNoSuchService")
+        with mock.patch.object(data_dir, "WEB_ACCOUNT", account):
+            data_dir.prepare_web(self.data, self.web, installed=True)
+            self.assertTrue(data_dir.is_private(self.web, {account}))
+            data_dir.prepare_web(self.data, self.web, installed=True)           # and again: an upgrade
+        self.assertFalse(data_dir.is_private(self.web))
+
+    def test_an_open_folder_of_a_failed_setup_is_locked_the_next_time(self):
+        os.makedirs(self.web)
+        subprocess.run(["icacls", self.web, "/grant", "*S-1-5-32-545:(OI)(CI)RX", "/Q"], capture_output=True, check=True)
+        data_dir.prepare_web(self.data, self.web, installed=True)
+        self.assertTrue(data_dir.is_private(self.web, {data_dir.WEB_ACCOUNT}))
+        out = subprocess.run(["icacls", self.web], capture_output=True, text=True).stdout
+        self.assertIn(data_dir.WEB_ACCOUNT if data_dir.WEB_ACCOUNT in out else "NetworkMonitorWeb", out)
+        self.assertIn("(OI)(CI)(M)", out)                                       # it may not change the permissions
 
 
 if __name__ == "__main__":

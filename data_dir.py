@@ -84,6 +84,19 @@ def protect(path):
     return ok
 
 
+def _allow_web_account(path):
+    """Full access for Administrators and SYSTEM, read and change for the web page's account, and nobody else.
+    Not with icacls: it refuses an account that does not exist yet, and the setup makes the service only after this."""
+    import win32security as ws
+    sddl = f"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;{WEB_ACCOUNT})"          # 0x1301bf = what icacls calls M
+    dacl = ws.ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, ws.SDDL_REVISION_1).GetSecurityDescriptorDacl()
+    try:
+        ws.SetNamedSecurityInfo(path, ws.SE_FILE_OBJECT, ws.DACL_SECURITY_INFORMATION | ws.PROTECTED_DACL_SECURITY_INFORMATION,
+                                None, None, dacl, None)
+    except ws.error as e:
+        raise OSError(f"{path} could not be protected. {e.strerror}") from e
+
+
 def prepare_web(data=DATA_DIR, web=WEB_DIR, installed=INSTALLED):
     """Makes the folder of the web page. The certificate of 4.3.0 is copied into it, so its fingerprint stays the same.
     The engine writes here only in this function, and the setup calls it while the web page is stopped: otherwise the web page's
@@ -94,7 +107,7 @@ def prepare_web(data=DATA_DIR, web=WEB_DIR, installed=INSTALLED):
     if installed and not is_private(web, {WEB_ACCOUNT}):
         _icacls(web, "/setowner", ADMINS, "/T", "/C", "/Q")
         _icacls(web, "/reset", "/Q")
-        _icacls(web, "/inheritance:r", "/grant:r", ADMINS + ":(OI)(CI)F", SYSTEM + ":(OI)(CI)F", f"*{WEB_ACCOUNT}:(OI)(CI)M", "/Q")
+        _allow_web_account(web)
         if not is_private(web, {WEB_ACCOUNT}):
             raise OSError(f"{web} could not be protected.")
     names = ("web_key.pem", "web_cert.pem")
