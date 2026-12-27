@@ -50,7 +50,7 @@ It also writes the new setup file's version and SHA-256 into `install.ps1` (via 
 To run straight from source instead (after `build.bat` ran once), use `start.bat`, or from a Command Prompt opened as Administrator:
 
 ```bat
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 python app.py
 ```
 
@@ -66,26 +66,12 @@ Copy `settings.example.json` to `data\settings.json` and `devices.example.csv` t
 
 ## Tests
 
-No network needed (some tests scan this PC itself, 127.0.0.1, when nmap is installed):
+No other device is contacted. Some tests scan this PC itself (127.0.0.1); they are skipped when nmap is not installed.
 
 ```bat
-python selftest.py
-python test_v2.py
-python test_extras.py
-python test_security.py
-python test_mailbox.py
-python test_devices.py
-python test_scan_states.py
-python test_locked_csv.py
-python test_device_ids.py
-python test_data_dir.py
-python test_rules.py
-python test_ports.py
-python test_matching.py
-python test_udp.py
-python test_ping.py
-python test_references.py
-python test_release.py
+py -3.13 -m venv .venv
+.venv\Scripts\python -m pip install --require-hashes -r requirements.txt -r requirements-test.txt
+.venv\Scripts\python -m pytest
 ```
 
 ## Tech

@@ -307,19 +307,19 @@ FILES YOU CAN EDIT
 - device_types.csv   keywords that decide the device type guess
 
 TESTS AND TOOLS
-- python test_scan_states.py, test_locked_csv.py, test_device_ids.py, test_data_dir.py   the Phase 1 fixes
-- python test_rules.py, test_ports.py, test_matching.py, test_udp.py, test_ping.py, test_references.py   Phase 2
-- python test_release.py   the version number is the same everywhere
-- python benchmark.py compare   how long the new scans take on your own devices, next to 4.2.0
-- python selftest.py   checks the scan chain using the sample scans (no network needed)
-- python test_v2.py    checks the version 2 features and the dashboards (no network needed)
-- python test_extras.py  checks email alerts, the tray, settings, server mode and the Windows parts (ping, arp -a)
-                         (no network needed)
-- python test_security.py  checks the version 4 security changes: one copy, one port, HTTPS, sessions, CSV formulas,
-                           the tamper-evident log (no network needed)
-- python test_mailbox.py   checks the built-in mail server and the mailbox page: only the app can deliver, no
-                           relaying, size limit, busy ports, separate sign-in, lockout, time-out (no network needed)
-- python test_devices.py  checks Upload device list and Empty device list (no network needed)
+- python -m pytest                    all tests (install them first: pip install --require-hashes -r requirements.txt
+                                      -r requirements-test.txt, best in a virtual environment)
+- python -m pytest test_mailbox.py    one file. The first lines of each file say what it checks.
+  No other device is contacted. Tests that scan this PC itself (127.0.0.1) are skipped without nmap.
+- python benchmark.py compare         how long the new scans take on your own devices, next to 4.2.0
+
+PINNED PACKAGES
+- The three requirements*.in files name the packages we use: for the app, for the build and for the tests. The
+  requirements*.txt files are made from them and hold exact versions and fingerprints (SHA-256), so everyone gets
+  the same files and a changed file is refused.
+- To update:  pip-compile --generate-hashes --allow-unsafe --strip-extras --upgrade -o requirements.txt requirements.in
+  (for the other two add  -c requirements.txt ). Then run the tests and:
+      pip-audit --require-hashes --disable-pip -r requirements.txt
 - python benchmark.py  times quick scans of your own lab devices at 3, 6 and 10 at a time, so you can set
                        MAX_PARALLEL in scanner.py (now 6)
 
