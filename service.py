@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import collections, os, queue, subprocess, threading, time
 
-import device_ids, devices_io, discovery, engine_api, events, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
+import device_ids, devices_io, discovery, engine_api, events, mailer, monitor, outside, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
 
 try:
@@ -25,6 +25,7 @@ except Exception as _err:           # the monitor still works without the web pa
 
 QUICK, DEEP = scanner.QUICK, scanner.DEEP
 INTEGRITY_EVERY = 3600          # seconds between automatic checks of the tamper-evident log
+ALIVE_WITHIN = 300              # seconds without a finished round until the heartbeat stops
 INTEGRITY_TYPE = "Log integrity problem"
 CONSENT_FILE = os.path.join(monitor.DATA_DIR, "scan_consent.txt")
 CONSENT_TEXT = ("Only scan devices and networks you own or have written permission to test.\n\n"
@@ -99,7 +100,10 @@ class Service:
             shared.STATE["devices"] = list(self.devices)
             names = {n for n, _ in self.devices}
             shared.STATE["scans"] = {n: r for n, r in saved_scans.items() if n in names}
-        self.mailer = mailer.Mailer(lambda: self.cfg, lambda text: self.events.put(("alert", text)), self.stopping)
+        self.pumped_at = self.round_at = None   # when pump() ran, and when a round of pings ended (for the heartbeat)
+        tell = (lambda: self.cfg, lambda text: self.events.put(("alert", text)), self.stopping)
+        self.mailer, self.telegram = mailer.Mailer(*tell), outside.Telegram(*tell)
+        self.heartbeat = outside.Heartbeat(tell[0], self.alive, *tell[1:])
 
     def _save_ids(self, change, *args):
         """change = device_ids.sync or device_ids.move. When the disk refuses, it is tried again every round."""
@@ -132,7 +136,8 @@ class Service:
         self.scans.set_devices(self.devices)
         self.scans.note_last_scans()
         self.scans.start()
-        self.mailer.start()
+        for part in (self.mailer, self.telegram, self.heartbeat):
+            part.start()
 
     def start_web(self):
         if web is None:
@@ -189,7 +194,7 @@ class Service:
     # ---- settings
     def save_settings(self, cfg, who=None):
         """Raises OSError when it cannot be written."""
-        changed = {k: ("(hidden)" if k == "smtp_password" else v) for k, v in cfg.items() if self.cfg.get(k) != v}
+        changed = {k: ("(hidden)" if k in settings.SECRETS else v) for k, v in cfg.items() if self.cfg.get(k) != v}
         new_page = any(cfg[k] != self.cfg.get(k) for k in ("web_https", "web_port", "web_bind"))
         settings.save(cfg)                      # first the disk: when that fails, nothing has changed
         self.cfg = dict(cfg)
@@ -234,10 +239,22 @@ class Service:
     def _on_incident(self, event, row):            # any thread
         self.changes.put((event, row))
         self.mailer.incident(event, row)
+        self.telegram.incident(event, row)
+
+    def notify(self, text):
+        """An alert that is not an incident, by email and Telegram (each only when it is on)."""
+        self.mailer.notify(text)
+        self.telegram.notify(text)
+
+    def alive(self):
+        """Does monitoring really work? A pause that somebody chose is no failure."""
+        now = time.monotonic()
+        return bool(self.worker and self.worker.is_alive() and self.pumped_at is not None and now - self.pumped_at < ALIVE_WITHIN
+                    and (self.paused or self.round_at is not None and now - self.round_at < ALIVE_WITHIN))
 
     def pump(self, limit=500):
         """Handles what happened since the last call. Call it often (the window does it every 120 ms)."""
-        self.main_thread = threading.get_ident()
+        self.main_thread, self.pumped_at = threading.get_ident(), time.monotonic()
         try:
             for _ in range(limit):
                 self._handle(self.events.get_nowait())
@@ -281,7 +298,7 @@ class Service:
             self.checking = True
         elif kind == "round":
             self.checking = False
-            self.last_round = ev[2]
+            self.last_round, self.round_at = ev[2], time.monotonic()
             if self.ids_retry:
                 self._save_ids(*self.ids_retry)
         elif kind == "next":
@@ -494,8 +511,8 @@ class Service:
             shared.STATE["moves"][name] = {"old_ip": old_ip, "new_ip": new_ip, "mac": mac, "found_at": monitor.now()}
         self._emit("moves")
         self._alert(f"{name} may have moved to {new_ip}. Please confirm.", 20)
-        self.mailer.notify(f"MOVED?  {name} stopped answering at {old_ip}, but the same network card (MAC {mac}) "
-                           f"now answers at {new_ip}. Confirm or refuse it on the web page.")
+        self.notify(f"MOVED?  {name} stopped answering at {old_ip}, but the same network card (MAC {mac}) "
+                    f"now answers at {new_ip}. Confirm or refuse it on the web page.")
 
     def answer_move(self, confirm, name, new_ip, who=None):
         who = who or events.desktop_actor()

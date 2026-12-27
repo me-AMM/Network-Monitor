@@ -167,7 +167,7 @@ class Admin(unittest.TestCase):
             "mail_from": "", "mail_to": "you@example.com", "web_port": "1717", "web_bind": "all", "web_https": "on", "tray_popups": "on"}
 
     def test_settings(self):
-        self.post("/admin/settings", what="save", password="mail-pw-123", email_enabled="on", **self.MAIL)
+        self.post("/admin/settings", what="save", smtp_password="mail-pw-123", email_enabled="on", **self.MAIL)
         self.assertEqual((settings.load()["smtp_host"], settings.load()["smtp_password"], settings.load()["email_enabled"]),
                          ("smtp.example.com", "mail-pw-123", True))
         self.assertNotIn("mail-pw-123", self.get("/admin/settings"))
@@ -180,7 +180,7 @@ class Admin(unittest.TestCase):
         self.assertEqual(settings.load()["mail_to"], "other@example.com")
 
     def test_the_mail_password_is_not_sent_to_another_server(self):
-        self.post("/admin/settings", what="save", password="mail-pw-123", **self.MAIL)
+        self.post("/admin/settings", what="save", smtp_password="mail-pw-123", **self.MAIL)
         sent = []
         with mock.patch.object(mailer, "send_test", side_effect=lambda cfg: sent.append(cfg)):
             for changed in ({"smtp_host": "evil.example.net"}, {"smtp_port": "2500"}, {"smtp_security": "none"}):

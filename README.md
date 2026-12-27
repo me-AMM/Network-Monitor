@@ -15,7 +15,7 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
 - **Device list upload:** replaces the whole list with a checked `device_name,ip_address` file. Every change keeps a backup (newest 20) and is written to the audit journal.
 - **Risk rules:** built-in rules plus your own in `data\my_rules.csv` (port, service, meaning, risk, action), kept apart so upgrades never touch yours, with validated upload, automatic backups, and restore.
 - **Moved-device detection:** finds a known MAC at a new IP and asks the admin to confirm (never changes the address automatically).
-- **Alerts:** email (SMTP, grouped to avoid floods), tray icon states, desktop popups.
+- **Alerts:** email or Telegram (grouped to avoid floods; Telegram without IP addresses), tray icon states, desktop popups. An optional heartbeat lets an outside service warn you when the monitoring PC itself dies.
 - **Web page as the main interface:** everything is done in the browser, with viewer and admin roles. The Windows program is a tray icon and a small window for the first-time setup.
 - **Windows service (optional):** starts before anyone signs in. The web page then runs as a second service whose account cannot read the data.
 - **One database:** SQLite with daily backups. The files of 4.3.0 are moved and compared row by row.

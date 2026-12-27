@@ -6,7 +6,9 @@ import web
 from web import Problem, app, ask, need, page
 
 TOKEN = '<input type="hidden" name="csrf" value="{{ token }}">'
-NUMBERS, SWITCHES = ("smtp_port", "web_port"), ("tray_popups", "email_enabled", "email_resolved", "web_https")
+NUMBERS, SWITCHES = ("smtp_port", "web_port"), ("tray_popups", "email_enabled", "email_resolved", "telegram_enabled",
+                                                   "telegram_resolved", "heartbeat_enabled", "web_https")
+SECRETS = ("smtp_password", "telegram_token", "heartbeat_url")
 
 
 def done(text, where):
@@ -154,7 +156,7 @@ def restore_rules():
 # ---------------------------------------------------------------- settings
 def _form_values():
     values = {}
-    for key in ("smtp_host", "smtp_security", "smtp_user", "mail_from", "mail_to", "web_bind"):
+    for key in ("smtp_host", "smtp_security", "smtp_user", "mail_from", "mail_to", "telegram_chat", "web_bind"):
         values[key] = request.form.get(key, "")
     for key in NUMBERS:
         text = request.form.get(key, "").strip()
@@ -169,12 +171,24 @@ def _form_values():
 def settings():
     s, error, note = ask("settings_page"), "", ""
     if request.method == "POST":
-        values, password = _form_values(), request.form.get("password", "")
+        what, values = request.form.get("what"), _form_values()
+        form = {"values": values, "secrets": {k: request.form.get(k, "") for k in SECRETS}}
         try:
-            if request.form.get("what") == "test":
-                note = f"Sent to {ask('test_email', values=values, password=password)}. Look in the inbox and the spam folder. Nothing was saved."
+            if what == "test":
+                note = f"Sent to {ask('test_email', **form)}. Look in the inbox and the spam folder. Nothing was saved."
+            elif what == "telegram":
+                ask("test_telegram", **form)
+                note = "Sent. Look in Telegram. Nothing was saved."
+            elif what == "heartbeat":
+                ask("test_heartbeat", **form)
+                note = "The service took the call. Nothing was saved."
+            elif what == "chat":
+                chats = ask("find_chat", **form)
+                names = ", ".join(f"{name} = {number}" for number, name in chats)
+                return done(f"Saved. The alerts go to this chat: {names}. If that is not you, change the chat ID." if len(chats) == 1 else
+                            f"Several people wrote to the bot. Type the chat ID that is yours and save: {names}", "/admin/settings")
             else:
-                again = ask("save_settings", values=values, password=password)
+                again = ask("save_settings", **form)
                 return done("Saved. The web page starts again with the new address in a few seconds." if again else "Saved.", "/admin/settings")
         except Problem as e:
             error = str(e)
@@ -182,6 +196,8 @@ def settings():
     return page("""{% macro text(key, label, kind='text') %}<label for="{{ key }}">{{ label }}</label>
 <input id="{{ key }}" name="{{ key }}" type="{{ kind }}" value="{{ s[key] }}">{% endmacro %}
 {% macro tick(key, label) %}<label class="row"><input type="checkbox" class="tick" name="{{ key }}" {{ 'checked' if s[key] }}> {{ label }}</label>{% endmacro %}
+{% macro secret(key, label) %}<label for="{{ key }}">{{ label }}</label><input id="{{ key }}" name="{{ key }}" type="password"
+autocomplete="new-password" placeholder="{{ 'Saved. Leave empty to keep it.' if s.saved[key] }}">{% endmacro %}
 {% macro choice(key, label, options) %}<label for="{{ key }}">{{ label }}</label><select id="{{ key }}" name="{{ key }}">
 {% for value, name in options %}<option value="{{ value }}" {{ 'selected' if s[key]==value }}>{{ name }}</option>{% endfor %}</select>{% endmacro %}
 <h2>Settings</h2><p class="err">{{ error }}</p><p class="okmsg">{{ note }}</p>
@@ -191,10 +207,20 @@ Outlook need an app password, not your normal password.</p>
 {{ tick('email_enabled', 'Send email alerts') }}{{ tick('email_resolved', 'Also when an incident is resolved') }}
 {{ text('smtp_host', 'Mail server') }}{{ text('smtp_port', 'Port', 'number') }}
 {{ choice('smtp_security', 'Security', [('starttls', 'STARTTLS (port 587)'), ('ssl', 'SSL (port 465)'), ('none', 'None')]) }}
-{{ text('smtp_user', 'User name') }}<label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="new-password" placeholder="{{ 'Saved. Leave empty to keep it.' if s.has_password }}">
+{{ text('smtp_user', 'User name') }}{{ secret('smtp_password', 'Password') }}
 {{ text('mail_from', 'From (can stay empty)') }}{{ text('mail_to', 'Send to (several with commas)') }}
 <button name="what" value="test">Send a test email</button></div>
+<div class="card wide"><h3>Telegram alerts</h3><p class="mu">The same alerts on your phone. The messages go through Telegram's servers, so
+they hold no IP or MAC addresses, but they do hold device names. In Telegram, write /newbot to @BotFather and copy the token. Then send
+any message to your new bot and press "Save and find my chat".</p>
+{{ tick('telegram_enabled', 'Send Telegram alerts') }}{{ tick('telegram_resolved', 'Also when an incident is resolved') }}
+{{ secret('telegram_token', 'Bot token') }}{{ text('telegram_chat', 'Chat ID') }}
+<button name="what" value="chat">Save and find my chat</button> <button name="what" value="telegram">Send a test message</button></div>
+<div class="card wide"><h3>Heartbeat</h3><p class="mu">If this PC dies, it cannot send an alert. With a heartbeat, it calls a service on the
+internet every 5 minutes, and that service warns you when the calls stop. Make a check there with a period of 5 minutes and a grace time
+of 10 minutes, and paste its https:// address here. The call holds no data about your network.</p>
+{{ tick('heartbeat_enabled', 'Send a heartbeat') }}{{ secret('heartbeat_url', 'Heartbeat address') }}
+<button name="what" value="heartbeat">Call it once now</button></div>
 <div class="card wide"><h3>Web page</h3>{{ tick('web_https', 'Use HTTPS (recommended). Without it, admins can only sign in on the monitoring PC') }}
 {{ text('web_port', 'Port', 'number') }}{{ choice('web_bind', 'Who can open it', [('all', 'My networks'), ('local', 'Only the monitoring PC')]) }}</div>
 <div class="card wide"><h3>Monitoring PC</h3>{{ tick('tray_popups', 'Show a message next to the tray icon for every new incident') }}</div>

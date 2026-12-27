@@ -70,7 +70,7 @@ RUNNING AS A WINDOWS SERVICE
   anyone signs in, and starts again by itself after a crash.
 - Two services: "Network Monitor" (the engine, needs full rights for nmap) and "Network Monitor web page" (an account with
   almost no rights, which cannot read the data folder). Stop and start them in services.msc.
-- The shortcut then opens the web page. There is no tray icon and no popup in this mode, so switch on email alerts.
+- The shortcut then opens the web page. There is no tray icon and no popup in this mode, so switch on email or Telegram alerts.
 - Lost phone or forgotten password: stop the service "Network Monitor", start the program, use "Reset the admin sign-in",
   choose Quit, and start the service again.
 
@@ -146,6 +146,25 @@ EMAIL ALERTS
 - To keep the password out of the database, leave it empty and set the NETMON_SMTP_PASSWORD environment variable for the
   Windows user that runs the app.
 
+TELEGRAM ALERTS (off by default)
+- The same alerts as by email, on your phone. The messages go through Telegram's servers, so IP and MAC addresses are left out.
+  Device names are in them.
+- 1. In Telegram, write /newbot to @BotFather and answer its questions. It shows a token. Keep it secret.
+  2. Open your new bot and send it any message.
+  3. Settings page > Telegram alerts: tick "Send Telegram alerts", paste the token, press "Save and find my chat". Check that the
+     name it shows is yours: anyone can write to a bot. When several people wrote, type the right chat ID yourself.
+  4. Press "Send a test message".
+- Token seen by somebody else: write /revoke to @BotFather and enter the new one.
+
+HEARTBEAT (off by default)
+- A PC that lost its power cannot send an alert. With a heartbeat, the app calls a web address every 5 minutes, and the service
+  behind that address warns you when the calls stop. The call holds no data about your network, but the service sees your
+  public address.
+- Make an account at a monitoring service that accepts such calls. Make a check with a period of 5 minutes and a grace time of
+  10 minutes, so a normal restart gives no alarm. Paste its https:// address on the Settings page and press "Call it once now".
+- The calls also stop when the app hangs or no device was checked for 5 minutes. They go on while you paused monitoring.
+- Do not use the monitoring PC itself, or something in the same room, as the service: it would fail together with the PC.
+
 SECURITY (version 4)
 - One copy only: starting the app while it already runs shows "Network Monitor is already running" and stops
   (server mode: exit code 3). The web page uses one port (Settings page, 1717 by default). If that port is
@@ -192,7 +211,7 @@ Viewers see the Devices page only, without addresses. Admins see all of these:
 - Find devices   looks for devices on the monitoring PC's network (a /24) and suggests which ones to monitor.
 - Rules          upload or restore your own rules (see RULES below).
 - Log            check the tamper-evident log, accept a difference you have checked, check an anchor.
-- Settings       email alerts, web page, tray messages, a new certificate.
+- Settings       email and Telegram alerts, the heartbeat, web page, tray messages, a new certificate.
 - Passwords      admin and viewer passwords, new recovery codes.
 
 INCIDENTS FROM SCANS

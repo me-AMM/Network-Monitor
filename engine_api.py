@@ -295,10 +295,10 @@ class Api:
                 self.steps.pop(sid)
 
     def _tell(self, text):
-        """Shown on the Devices page and sent by email when that is on."""
+        """Shown on the Devices page and sent by email or Telegram when that is on."""
         if self.svc:
             self.svc.events.put(("alert", text))
-            self.svc.mailer.notify(text)
+            self.svc.notify(text)
 
     @allow("admin")
     def recovery_left(self, caller):

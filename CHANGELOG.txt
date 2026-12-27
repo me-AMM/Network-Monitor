@@ -15,6 +15,8 @@ NOT RELEASED YET (changes after 4.3.0):
   only for the first-time setup, a short status and resetting the admin sign-in.
 - Admins sign in with an authenticator app instead of an emailed code, with recovery codes. It cannot be switched off. The
   first sign-in after the upgrade must be on the monitoring PC.
+- New: Telegram alerts, without IP and MAC addresses, and a heartbeat: a service outside warns you when this PC stops
+  working. Both are off by default.
 - Removed: the built-in mail server, the mailbox page (port 1725) and its password. Saved emails stay on the disk.
 - The program is installed as a folder. The one-file version unpacked its libraries to a temporary folder at every start.
 - Settings can no longer be changed by editing settings.json. Use the Settings page.

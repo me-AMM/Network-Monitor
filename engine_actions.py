@@ -2,16 +2,16 @@
 (@allow("admin")), gets the caller, and writes who did it to the tamper-evident log."""
 import contextlib, os, tempfile, threading
 
-import devices_io, discovery, events, mailer, monitor, rules, scanner, service, settings, shared
+import devices_io, discovery, events, mailer, monitor, outside, rules, scanner, service, settings, shared
 from engine_api import Problem, allow
 
 MAX_UPLOAD = 1024 * 1024
 FIND = {"state": "idle", "result": None, "problem": ""}         # the search for devices runs in the background
 _find_lock = threading.Lock()
 
-# What the Settings page may change. The mail password is never sent to the page.
+# What the Settings page may change. The secrets (settings.SECRETS) come apart from these and are never sent to the page.
 EDITABLE = ("tray_popups", "email_enabled", "email_resolved", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "mail_from",
-            "mail_to", "web_https", "web_port", "web_bind")
+            "mail_to", "telegram_enabled", "telegram_resolved", "telegram_chat", "heartbeat_enabled", "web_https", "web_port", "web_bind")
 MAIL_SERVER = ("smtp_host", "smtp_port", "smtp_security", "smtp_user")
 
 
@@ -181,42 +181,75 @@ def restore_rules(api, caller, name):
 @allow("admin")
 def settings_page(api, caller):
     cfg = api.svc.cfg
-    return dict({k: cfg[k] for k in EDITABLE}, has_password=bool(cfg["smtp_password"]))
+    return dict({k: cfg[k] for k in EDITABLE}, saved={k: bool(cfg[k]) for k in settings.SECRETS})
 
 
-def _new_settings(api, values, password):
+def _new_settings(api, values, secrets):
+    """secrets = {name: text}. An empty one means: keep what is saved."""
     cfg = dict(api.svc.cfg)
     for key, value in values.items():
         if key not in EDITABLE or type(value) is not type(settings.DEFAULTS[key]):
             raise Problem(f"The value of {str(key)[:30]} cannot be used.")
         cfg[key] = value.strip() if isinstance(value, str) else value
-    if password:
-        cfg["smtp_password"] = password
-    elif cfg["smtp_password"] and any(cfg[k] != api.svc.cfg[k] for k in MAIL_SERVER):
+    for key, value in (secrets or {}).items():
+        if key not in settings.SECRETS or not isinstance(value, str):
+            raise Problem(f"The value of {str(key)[:30]} cannot be used.")
+        if value.strip():
+            cfg[key] = value if key == "smtp_password" else value.strip()
+    if cfg["smtp_password"] and not (secrets or {}).get("smtp_password") and any(cfg[k] != api.svc.cfg[k] for k in MAIL_SERVER):
         # otherwise somebody could enter their own mail server here and be sent the saved password
         raise Problem("You changed the mail server or its user, so type the mail password again.")
-    problem = settings.port_problem(cfg) or (mailer.problem_with(cfg) if cfg["email_enabled"] else None)
+    problem = settings.port_problem(cfg) or (mailer.problem_with(cfg) if cfg["email_enabled"] else None) \
+        or (outside.telegram_problem(cfg) if cfg["telegram_enabled"] else None) \
+        or (outside.heartbeat_problem(cfg) if cfg["heartbeat_enabled"] else None)
     if cfg["web_bind"] not in ("all", "local") or problem:
         raise Problem(problem or "Choose where the web page listens.")
     return cfg
 
 
 @allow("admin")
-def save_settings(api, caller, values, password=""):
+def save_settings(api, caller, values, secrets=None):
     """Returns True when the web page must start again to use the new settings."""
-    cfg = _new_settings(api, values, password)
+    cfg = _new_settings(api, values, secrets)
     again = any(cfg[k] != api.svc.cfg[k] for k in ("web_https", "web_port", "web_bind"))
     api._on_main(api.svc.save_settings, cfg, who=caller.who)
     return again
 
 
 @allow("admin")
-def test_email(api, caller, values, password=""):
-    cfg = _new_settings(api, values, password)
+def test_email(api, caller, values, secrets=None):
+    cfg = _new_settings(api, values, secrets)
     problem = mailer.problem_with(cfg) or mailer.send_test(cfg)
     if problem:
         raise Problem(f"Not sent: {problem}")
     return cfg["mail_to"]
+
+
+@allow("admin")
+def test_telegram(api, caller, values, secrets=None):
+    problem = outside.send_telegram(_new_settings(api, values, secrets), "Network Monitor: this is a test. Alerts will reach this chat.")
+    if problem:
+        raise Problem(f"Not sent: {problem}")
+
+
+@allow("admin")
+def find_chat(api, caller, values, secrets=None):
+    """Saves the token, and the chat when exactly one wrote to the bot. Otherwise the admin chooses. Returns [(chat ID, name)]."""
+    cfg = _new_settings(api, dict(values, telegram_enabled=False), secrets)
+    chats, problem = outside.telegram_chats(cfg["telegram_token"])
+    if problem or not chats:
+        raise Problem(problem or "Nobody wrote to the bot lately. Send any message to your bot in Telegram, then press the button again.")
+    only = len(chats) == 1
+    cfg.update(telegram_chat=chats[0][0] if only else "", telegram_enabled=only and values.get("telegram_enabled") is True)
+    api._on_main(api.svc.save_settings, cfg, who=caller.who)
+    return chats
+
+
+@allow("admin")
+def test_heartbeat(api, caller, values, secrets=None):
+    problem = outside.call_heartbeat(_new_settings(api, values, secrets))
+    if problem:
+        raise Problem(problem)
 
 
 @allow("admin")

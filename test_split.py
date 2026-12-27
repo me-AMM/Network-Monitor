@@ -10,7 +10,7 @@ import data_dir, engine_api, monitor, pipe, service, settings, shared, totp, use
 HERE = os.path.dirname(os.path.abspath(__file__))
 ME = win32security.ConvertSidToStringSid(win32security.GetTokenInformation(
     win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY), win32security.TokenUser)[0])
-ENGINE = {"monitor", "store", "events", "keystore", "users", "settings", "service", "scanner", "rules", "engine_api", "app", "totp"}
+ENGINE = {"monitor", "store", "events", "keystore", "users", "settings", "service", "scanner", "rules", "engine_api", "app", "totp", "outside", "mailer"}
 
 
 def ask(what, token="", ip="127.0.0.1", secure=False, auto=False, **args):

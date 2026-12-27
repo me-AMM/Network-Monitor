@@ -268,7 +268,7 @@ Pinning does not mean never updating. It means that an update is a decision: we 
 
 ## Phase 4: a stronger base
 
-Not done yet from the plan: Telegram, the heartbeat, a new lab run and the release.
+Not done yet from the plan: a new lab run and the release.
 
 ### 1. A Windows service (`winservice.py`, `app.run_service`)
 
@@ -302,10 +302,23 @@ The phone and the PC share a secret key. Both calculate six digits from the key 
 
 Recovery codes are for a lost phone. We store only their hashes. The key itself must be stored readable, because the engine needs it to calculate.
 
+### 6. Telegram alerts and the heartbeat (`outside.py`)
+
+Both are off until an admin switches them on. They need no extra package.
+
+**Telegram** gets the same alerts as email. The class `Telegram` is a `Mailer` with another way to send, so alerts within 20 seconds become one message and a failed one is tried once more. Telegram keeps messages on its servers. So we leave out the details and replace every IP and MAC address with `[address]`. Device names do go out.
+
+**The heartbeat** solves a different problem: a dead PC cannot send an alert. The engine calls one web address every 5 minutes. A service outside notices when the calls stop, and warns. The call is only made when monitoring really works: the main loop runs and a round of pings ended in the last 5 minutes. A program that hangs therefore looks the same as a PC that is off. A pause that somebody chose does not stop the calls.
+
+The bot token and the heartbeat address are secrets, like the mail password. They are in the private database, and are never shown again, logged or put into an error message. The program follows no redirects and accepts only real certificates.
+
 ### Known limits
 
-- The two services were tested as two processes on one PC, but not yet installed. The Windows accounts, the rights and the start before sign-in must be checked by hand.
-- As a service there is no tray icon and no popup. Use email alerts.
+- Both services run on a real installation with the right accounts and rights. The start before anyone signs in must still be shown (step 2 below).
+- As a service there is no tray icon and no popup. Use email or Telegram alerts.
+- When the internet is down, Telegram and most email alerts are lost after one more try. The incident stays on the web page, and the heartbeat service warns.
+- The heartbeat service learns the public address of the network and when the PC is on.
+- A device that has an address in its name shows the last number of it in Telegram, for example `camera-17`.
 - Someone who takes over the web page process can misuse the session of an admin who is signed in at that moment.
 - An administrator of the PC can read the key of the authenticator app and reset the sign-in.
 - The key is typed into the phone by hand. A QR code would need one more package.
@@ -318,7 +331,9 @@ Recovery codes are for a lost phone. We store only their hashes. The key itself 
 4. As a normal Windows user, open `data` and `web`: Windows refuses both.
 5. In `services.msc` stop "Network Monitor": the web page says that the engine is off. Start it again.
 6. Stop the service, start the program, use "Reset the admin sign-in", and connect the phone again.
-7. Uninstall: both services and the firewall rule are gone, and `data` is still there.
+7. Telegram: make a bot, press "Save and find my chat", send a test message, then switch off a monitored device. The message comes within about two minutes and has no address.
+8. Heartbeat: make a check at a monitoring service (period 5 minutes, grace 10), call it once, then stop the service "Network Monitor" for 20 minutes. The service must warn you. Start it again.
+9. Uninstall: both services and the firewall rule are gone, and `data` is still there.
 
 ### Five questions an examiner may ask
 

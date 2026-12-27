@@ -354,6 +354,7 @@ def run_headless(svc, allow_scans):
         say(f"  Email alerts:   to {svc.cfg['mail_to']}" if not problem else f"  Email alerts:   ON, but {problem}")
     else:
         say("  Email alerts:   off (see docs/USER_GUIDE.txt)")
+    say(f"  Telegram alerts: {'on' if svc.cfg['telegram_enabled'] else 'off'}   heartbeat: {'on' if svc.cfg['heartbeat_enabled'] else 'off'}")
     if shared.WEB["port"]:
         connected = users.load().get("admin", {}).get("totp")
         say("  Admin sign-in:  password, then a code from the authenticator app"

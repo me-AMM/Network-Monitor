@@ -13,11 +13,20 @@ DEFAULTS = {
     "smtp_password": "",            # or leave it empty and set the NETMON_SMTP_PASSWORD environment variable
     "mail_from": "",                # empty = use smtp_user
     "mail_to": "",                  # one or more addresses, separated by commas
+    # ---- Telegram alerts and the heartbeat (outside.py)
+    "telegram_enabled": False,
+    "telegram_resolved": False,
+    "telegram_token": "",           # of the admin's own bot, from BotFather
+    "telegram_chat": "",            # the ID of the chat that gets the alerts
+    "heartbeat_enabled": False,
+    "heartbeat_url": "",            # called every few minutes; the service behind it warns when the calls stop
     # ---- web page (security tasks NM-SEC-01 and NM-SEC-02).
     "web_port": 1717,               # one fixed port; if it is busy the web page stays off (no other port is tried)
     "web_https": True,              # HTTPS with a self-signed certificate; off = viewer-only from other PCs
     "web_bind": "all",              # "all" = every network of this PC, "local" = this PC only
 }
+
+SECRETS = ("smtp_password", "telegram_token", "heartbeat_url")      # never shown, never in the log
 
 
 def load():
@@ -47,5 +56,5 @@ def port_problem(cfg):
 
 
 def save(data):
-    """Raises OSError when it cannot be written. It can hold the mail password; the data folder is private."""
+    """Raises OSError when it cannot be written. It can hold the secrets; the data folder is private."""
     store.db.put("settings", {k: data.get(k, v) for k, v in DEFAULTS.items()})

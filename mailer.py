@@ -139,7 +139,16 @@ def incident_line(event, r):
 
 class Mailer:
     """Collects alerts and sends them from its own thread, so the monitor never waits for the mail server.
-    get_cfg() returns the current settings; on_problem(text) is told when an email could not be sent."""
+    get_cfg() returns the current settings; on_problem(text) is told when an email could not be sent.
+    outside.Telegram does the same with messages: it changes only the names below, line() and deliver()."""
+    name, switch, also_resolved = "Email alert", "email_enabled", "email_resolved"
+
+    def line(self, event, row):
+        return incident_line(event, row)
+
+    def deliver(self, cfg, batch):
+        """Sends the batch. Returns a problem as text, or None."""
+        return send(cfg, *compose(batch))
 
     def __init__(self, get_cfg, on_problem, stopping):
         self.get_cfg, self.on_problem, self.stopping = get_cfg, on_problem, stopping
@@ -149,14 +158,14 @@ class Mailer:
         threading.Thread(target=self._loop, daemon=True).start()
 
     def notify(self, text):
-        """Adds one alert line. Does nothing when email alerts are off."""
-        if self.get_cfg()["email_enabled"]:
+        """Adds one alert line. Does nothing when these alerts are off."""
+        if self.get_cfg()[self.switch]:
             self.items.put((monitor.now(), text))
 
     def incident(self, event, row):
         cfg = self.get_cfg()
-        if event == "opened" or (event == "resolved" and cfg["email_resolved"]):
-            self.notify(incident_line(event, row))
+        if event == "opened" or (event == "resolved" and cfg[self.also_resolved]):
+            self.notify(self.line(event, row))
 
     def _loop(self):
         while not self.stopping.is_set():
@@ -173,16 +182,15 @@ class Mailer:
             self.send_batch(batch)
 
     def send_batch(self, batch):
-        """Sends one email for the batch. Returns the mail server's problem as text, or None."""
+        """Sends one message for the batch. Returns a problem as text, or None."""
         cfg = self.get_cfg()
-        if not cfg["email_enabled"]:
+        if not cfg[self.switch]:
             return None
-        subject, body = compose(batch)
-        error = send(cfg, subject, body)
+        error = self.deliver(cfg, batch)
         if error and not self.stopping.wait(RETRY_SECONDS):
-            error = send(cfg, subject, body)
+            error = self.deliver(cfg, batch)
         if error:
-            self.on_problem(f"Email alert could not be sent: {error}")
+            self.on_problem(f"{self.name} could not be sent: {error}")
         return error
 
 
