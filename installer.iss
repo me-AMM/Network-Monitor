@@ -1,7 +1,7 @@
 ; Inno Setup script for Network Monitor (Windows).
-; Builds ONE setup file (NetworkMonitor-Setup.exe) that installs the whole app as a single program:
+; Builds ONE setup file (NetworkMonitor-Setup.exe) that installs the whole app as one folder:
 ; the end user runs the setup and then launches "Network Monitor". There is no zip of source files and no
-; build.bat to run, and Python is not needed on the user's PC (it is baked into NetworkMonitor.exe).
+; build.bat to run, and Python is not needed on the user's PC (it is in the _internal folder).
 ;
 ; Build it with build.bat (one step: it builds NetworkMonitor.exe, installs Inno Setup if needed and compiles
 ; this script), or open this file in the Inno Setup Compiler (https://jrsoftware.org/isdl.php) and press Build.
@@ -51,10 +51,14 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "startup"; Description: "Start Network Monitor in the tray when I log in (no prompt)"; GroupDescription: "Startup:"; Flags: unchecked
 Name: "firewall"; Description: "Open the web page (1717) and mailbox page (1725) ports for my local network"; GroupDescription: "Network:"
 
+[InstallDelete]
+; The libraries of the version before, so no old or foreign file stays between the new ones.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
-; The whole application is this one file (Python and the packages are inside it).
-Source: "{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
-; rules.csv and device_types.csv are inside NetworkMonitor.exe. Your own rules are in {app}\data\my_rules.csv.
+; NetworkMonitor.exe, and _internal with Python and the packages.
+Source: "dist\NetworkMonitor\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; rules.csv and device_types.csv are in {app}\_internal. Your own rules are in {app}\data\my_rules.csv.
 Source: "docs\USER_GUIDE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]

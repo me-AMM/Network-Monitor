@@ -43,7 +43,7 @@ Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole 
 
 ## Build it (developers)
 
-On a Windows PC, double-click **`build.bat`** and say Yes to the Administrator question. That one file does everything: it uses Python 3.13, 3.12 or 3.11 (installing 3.13 with winget if none is there; newer Pythons such as 3.15 are not used because PyInstaller cannot yet pack them fully) and installs Inno Setup with winget if it is missing, installs the packages, builds `NetworkMonitor.exe` (the whole app in one file), checks that the new exe can load all its parts, and makes `NetworkMonitor-Setup.exe`. At the end it offers to install the app on that PC.
+On a Windows PC, double-click **`build.bat`** and say Yes to the Administrator question. That one file does everything: it uses Python 3.13, 3.12 or 3.11 (installing 3.13 with winget if none is there; newer Pythons such as 3.15 are not used because PyInstaller cannot yet pack them fully) and installs Inno Setup with winget if it is missing, installs the packages, builds `dist\NetworkMonitor` (the app as a folder, because a one-file exe would unpack its libraries to a temporary folder), checks that the new exe can load all its parts, and makes `NetworkMonitor-Setup.exe`. At the end it offers to install the app on that PC.
 
 It also writes the new setup file's version and SHA-256 into `install.ps1` (via `pin_release.ps1`). To publish: commit and push `install.ps1` with your changes, then create a GitHub Release tagged `v<version>` (e.g. `v4.3.0`) and attach `NetworkMonitor-Setup.exe` and `NetworkMonitor-Setup.exe.sha256`. If `install.ps1` and the Release don't match, the one-command install refuses to run.
 
@@ -88,4 +88,4 @@ Version 4. A hands-on cybersecurity learning project.
 
 ## License
 
-[MIT](LICENSE). This covers our own code. The packages inside `NetworkMonitor.exe` keep their own licenses; most are MIT, BSD or Apache, and pystray is LGPL-3.0. Nmap is not included and has its own license.
+[MIT](LICENSE). This covers our own code. The packages installed with the app keep their own licenses; most are MIT, BSD or Apache, and pystray is LGPL-3.0. Nmap is not included and has its own license.

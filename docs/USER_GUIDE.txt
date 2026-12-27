@@ -43,7 +43,7 @@ Double-click build.bat and say Yes to the Administrator question. It does everyt
   1. Python 3.13, 3.12 or 3.11 (3.13 is installed with winget if none of them is there; a newer Python such
      as 3.15 is left alone and not used: PyInstaller cannot yet pack everything it needs)
                                                         2. the Python packages and PyInstaller
-  3. NetworkMonitor.exe (the whole app in one file)     4. Inno Setup 6 (installed with winget if missing)
+  3. dist\NetworkMonitor (the whole app, a folder)      4. Inno Setup 6 (installed with winget if missing)
   5. NetworkMonitor-Setup.exe (the one file you give to people)
   6. install.ps1 gets the new setup file's version and SHA-256 (pin_release.ps1), so the one-command
      install only runs this exact file
@@ -298,7 +298,7 @@ recorded and alerted, and are written to the file when Excel closes it.
 - mailbox\               the alert emails of the built-in mail server, one .eml file per message
 - mailbox_password.json  the mailbox page password (only its hash; never share the file)
 - settings.json          tray, theme, email, local mailbox and web page settings
-- NetworkMonitor.exe     the whole program in one file (made by build.bat, installed by the setup); netmon.ico is its icon
+- NetworkMonitor.exe     the program; _internal\ next to it holds Python and the packages (both needed). netmon.ico is its icon
 - NetworkMonitor-Setup.exe  the one setup file people run to install it (made by build.bat)
 
 FILES YOU CAN EDIT

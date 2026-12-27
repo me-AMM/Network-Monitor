@@ -44,12 +44,19 @@ def parse_args():
     return p.parse_args()
 
 
+def files_stay_in_place(bundle, program):
+    """The libraries must load from the protected program folder, never from a temporary one."""
+    if os.path.commonpath([os.path.abspath(bundle), os.path.abspath(program)]) != os.path.abspath(program):
+        raise RuntimeError(f"The program unpacks itself to {bundle}. Build it with --onedir.")
+
+
 def check_build(out_file):
     """Load every part that only fails inside a packaged exe (native DLLs, hidden imports) and
     write OK or the error to out_file. build.bat runs this on the new exe, so a bundle that is
     missing a DLL fails the build instead of shipping a web page that cannot start."""
     import tempfile, traceback
     steps = [
+        ("libraries stay in the program folder", lambda d: files_stay_in_place(monitor.BUNDLE_DIR, data_dir.PROGRAM_DIR)),
         ("HTTPS certificate (cryptography)", lambda d: __import__("tls_cert").ensure_certificate(
             os.path.join(d, "c.pem"), os.path.join(d, "k.pem"))),
         ("TLS for the web pages (cheroot)", lambda d: __import__("cheroot.ssl.builtin")),

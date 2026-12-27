@@ -4,7 +4,7 @@ rem  Network Monitor - the ONE build file. Double-click it, say Yes to the Admin
 rem  It makes NetworkMonitor-Setup.exe, the single setup file you give to people:
 rem    1. Python 3                    installed with winget if it is missing
 rem    2. the Python packages and PyInstaller, exactly the versions in requirements*.txt
-rem    3. NetworkMonitor.exe          the whole app in one file, Python included
+rem    3. dist\NetworkMonitor\        the whole app as one folder, Python included
 rem    4. Inno Setup 6                installed with winget if it is missing
 rem    5. NetworkMonitor-Setup.exe    installs the app; it offers to install nmap from nmap.org itself
 rem    6. install.ps1                 gets the new setup file's version and SHA-256 (see pin_release.ps1)
@@ -68,14 +68,17 @@ echo [3/5] Building NetworkMonitor.exe (this takes a minute or two)...
 if not exist netmon.ico %PY% -c "import tray; tray.save_ico('netmon.ico')"
 rem remove the old copy first, so a failed build can never look like a good one
 if exist NetworkMonitor.exe del /q NetworkMonitor.exe
-%PY% -m PyInstaller --noconfirm --clean --onefile --windowed --uac-admin --name NetworkMonitor ^
+if exist dist\NetworkMonitor rmdir /s /q dist\NetworkMonitor
+rem --onedir, not --onefile: a one-file program unpacks its libraries to a temporary folder at every start. With
+rem Administrator rights that is not safe, because someone could swap them there (see the PyInstaller manual).
+%PY% -m PyInstaller --noconfirm --clean --onedir --windowed --uac-admin --name NetworkMonitor ^
     --icon "%~dp0netmon.ico" --version-file "%~dp0version_info.txt" ^
     --add-data "%~dp0rules.csv;." --add-data "%~dp0rules_v420.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." --add-data "%~dp0web_assets;web_assets" ^
     --collect-all customtkinter --hidden-import pystray._win32 ^
     --hidden-import keyring.backends.Windows --copy-metadata keyring --hidden-import cheroot.ssl.builtin --hidden-import aiosmtpd.controller ^
     --exclude-module test_v2 --exclude-module test_extras --exclude-module test_mailbox --exclude-module test_security --exclude-module conftest --exclude-module test_scan_chain --exclude-module testenv --exclude-module test_scan_states --exclude-module test_locked_csv --exclude-module test_device_ids --exclude-module test_data_dir --exclude-module test_rules --exclude-module test_ports --exclude-module test_matching --exclude-module test_udp --exclude-module test_ping --exclude-module test_references --exclude-module test_release --exclude-module numpy --exclude-module yaml ^
-    --distpath "%~dp0." --workpath "%~dp0build" --specpath "%~dp0build" app.py
-if not exist NetworkMonitor.exe (
+    --distpath "%~dp0dist" --workpath "%~dp0build" --specpath "%~dp0build" app.py
+if not exist dist\NetworkMonitor\NetworkMonitor.exe (
     echo NetworkMonitor.exe could not be built. Read the messages above.
     pause
     exit /b 1
@@ -86,13 +89,13 @@ rem server, the tray) and writes OK or the error. A bundle that is missing a DLL
 echo       Checking that the new exe can load all its parts...
 set "CHECK=%TEMP%\netmon_build_check.txt"
 if exist "%CHECK%" del /q "%CHECK%"
-start "" /wait "%~dp0NetworkMonitor.exe" --check-build "%CHECK%"
+start "" /wait "%~dp0dist\NetworkMonitor\NetworkMonitor.exe" --check-build "%CHECK%"
 findstr /b /c:"OK" "%CHECK%" >nul 2>&1
 if %errorlevel% neq 0 (
     echo.
     echo The new NetworkMonitor.exe is broken: some of its parts do not load.
     if exist "%CHECK%" type "%CHECK%"
-    del /q NetworkMonitor.exe
+    rmdir /s /q dist\NetworkMonitor
     echo It was deleted, so it cannot go into the setup. Send the messages above to whoever maintains the build.
     pause
     exit /b 1
