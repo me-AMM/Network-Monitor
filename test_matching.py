@@ -3,7 +3,7 @@ The port entries look like what nmap really wrote for test servers on 127.0.0.1 
 import testenv                                                      # first: keeps the tests away from real data
 import csv, os, re, socket, threading, unittest
 
-import explain, monitor, parser, rules, scanflow, scanner, shared
+import explain, matching, monitor, parser, rules, scan_incidents, scanflow, scanner, shared
 
 testenv.use_temp_files()
 NMAP = scanner.find_nmap()
@@ -114,6 +114,42 @@ class Matching(unittest.TestCase):
                 elif word != "*" and not word.endswith("?") and word not in names and word.removesuffix("s") not in names:
                     unknown.append((number, word))
         self.assertEqual(unknown, [])
+
+
+class BrokerText(unittest.TestCase):
+    """nmap's script mqtt-subscribe replaces the service name with the text the broker sends about itself. Found in the
+    lab: the Deep scan then missed MQTT and closed the correct incident of the Quick scan."""
+    def setUp(self):
+        testenv.clean()
+        shared.STATE["scans"].clear()
+
+    def scan(self, kind, name):
+        path = os.path.join(testenv.TMP, "mqtt.xml")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'''<nmaprun args="nmap 192.168.1.30"><scaninfo type="syn" protocol="tcp" services="1883"/>
+<host><status state="up"/><address addr="192.168.1.30" addrtype="ipv4"/><ports><port protocol="tcp" portid="1883">
+<state state="open"/><service name="{name}" method="probed" conf="10"/></port></ports></host>
+<runstats><finished exit="success"/><hosts up="1" down="0" total="1"/></runstats></nmaprun>''')
+        return dict(parser.parse_xml(path), scan_type=kind)
+
+    def test_the_text_of_the_broker_is_the_product_not_the_service(self):
+        for text in ("mosquitto version 2.1.4", "2.1.4", "HiveMQ 4.9"):
+            port = self.scan("Deep", text)["ports"][0]
+            self.assertEqual((port["service"], port["product"]), ("mqtt", text))
+            rule, sure = matching.find_rule(port, rules.load_rules())
+            self.assertEqual((rule and rule["service"], sure), ("MQTT", "Confirmed"), text)
+
+    def test_ordinary_names_stay_as_they_are(self):
+        for name in ("mqtt", "http", "iso-tsap", "3com-tsmux", "EtherNet-IP-2"):
+            port = self.scan("Deep", name)["ports"][0]
+            self.assertEqual((port["service"], port["product"]), (name, ""))
+
+    def test_a_deep_scan_keeps_the_incident_of_the_quick_scan(self):
+        for kind, name in (("Quick", "mqtt"), ("Deep", "mosquitto version 2.1.4"), ("Quick", "mqtt")):
+            s = self.scan(kind, name)
+            scan_incidents.process_scan("iot", s, rules.evaluate(s))
+            self.assertEqual([r["incident_type"] for r in monitor.open_incidents("iot")], ["Risky service open (port 1883)"], kind)
+        self.assertEqual(len(monitor.get_incident_reports()), 1)
 
 
 class Remembering(unittest.TestCase):

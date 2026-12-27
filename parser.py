@@ -1,4 +1,5 @@
 """Turns nmap XML into the agreed scan dictionary."""
+import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
@@ -48,6 +49,11 @@ def _closed_ports(host):
     return out
 
 
+# nmap's script mqtt-subscribe puts the text a message broker sends about itself ("mosquitto version 2.1.4", or only
+# "2.1.4") where the service name belongs. Real service names have no spaces and do not start with a version number.
+BROKER_TEXT = re.compile(r"\s|^\d+\.\d")
+
+
 def parse_xml(path):
     scan = empty_scan()
     try:
@@ -91,6 +97,8 @@ def parse_xml(path):
         scan["ports"].append({"port": int(p.get("portid", 0)), "protocol": p.get("protocol") or "tcp",
                               "service": get("name"), "product": get("product"), "version": get("version"),
                               "method": get("method"), "tunnel": get("tunnel"), "extra": get("extrainfo")})         # used by matching.py
+        if BROKER_TEXT.search(scan["ports"][-1]["service"]):
+            scan["ports"][-1].update(service="mqtt", product=scan["ports"][-1]["service"])
     if root.find("scaninfo[@protocol='udp']") is not None:
         # An answer means open, a "nothing here" reply means closed. Everything else is unknown.
         judged = {p["port"] for p in scan["ports"]} | _closed_ports(host)
