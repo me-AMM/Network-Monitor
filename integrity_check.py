@@ -1,4 +1,4 @@
-"""Checks the incident CSV files against the journal, and checks anchors from alert emails (NM-SEC-04)."""
+"""Checks the incident list against the journal, and checks anchors from alert emails (NM-SEC-04)."""
 import json
 
 
@@ -8,7 +8,7 @@ def read_entries(path):
 
 
 def rebuild_incidents(entries):
-    """Replay incident events -> {incident_id: {csv field: value}}."""
+    """Replay incident events -> {incident_id: {field: value}}."""
     incidents = {}
     for e in entries:
         if e["category"] != "incident":
@@ -23,20 +23,20 @@ def rebuild_incidents(entries):
     return incidents
 
 
-def compare_with_csv(incidents, csv_rows):
-    """csv_rows = incident CSV + archive rows, already passed through csv_unsafe()."""
+def compare_with_list(incidents, rows):
+    """rows = current and archived incidents."""
     problems, seen = [], set()
-    for row in csv_rows:
+    for row in rows:
         iid = row["incident_id"]
         seen.add(iid)
         if iid not in incidents:
-            problems.append(f"{iid}: in the CSV but not in the journal (added outside the app)")
+            problems.append(f"{iid}: in the incident list but not in the journal (added outside the app)")
             continue
         for field, value in row.items():
             if str(incidents[iid].get(field, "")) != value:
                 problems.append(f"{iid}: '{field}' was changed outside the app")
     for iid in sorted(incidents.keys() - seen):
-        problems.append(f"{iid}: missing from the CSV (deleted outside the app)")
+        problems.append(f"{iid}: missing from the incident list (deleted outside the app)")
     return problems
 
 

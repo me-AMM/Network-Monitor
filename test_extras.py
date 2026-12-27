@@ -4,7 +4,7 @@ import ipaddress, json, os, smtplib, subprocess, threading
 
 from PIL import Image
 
-import discovery, mailer, monitor, service, settings, shared, tray
+import discovery, mailer, monitor, service, settings, shared, store, tray
 from testenv import TMP as tmp
 
 good = dict(settings.DEFAULTS, email_enabled=True, smtp_host="smtp.example.com", smtp_user="me@example.com",
@@ -13,9 +13,8 @@ good = dict(settings.DEFAULTS, email_enabled=True, smtp_host="smtp.example.com",
 
 def test_settings(check):
     cfg = settings.load()
-    check("no settings.json gives the defaults", cfg == settings.DEFAULTS)
-    with open(settings.SETTINGS_FILE, "w") as f:
-        json.dump({"smtp_port": 99999, "smtp_security": "magic", "email_enabled": "yes", "theme": "light", "junk": 1}, f)
+    check("no saved settings gives the defaults", cfg == settings.DEFAULTS)
+    store.db.put("settings", {"smtp_port": 99999, "smtp_security": "magic", "email_enabled": "yes", "theme": "light", "junk": 1})
     cfg = settings.load()
     check("bad values are replaced, unknown keys ignored", cfg["smtp_port"] == 587 and cfg["smtp_security"] == "starttls"
           and cfg["email_enabled"] is False and cfg["theme"] == "light" and "junk" not in cfg)
@@ -121,12 +120,12 @@ def test_service_without_a_window(check):
     svc = service.Service(dict(good))
     events = []
     svc.listeners.append(lambda kind, *d: events.append((kind,) + d))
-    check("devices are read from devices.csv", svc.devices == [("cam1", "10.0.0.5"), ("pc2", "10.0.0.6")])
+    check("devices are read from the database", svc.devices == [("cam1", "10.0.0.5"), ("pc2", "10.0.0.6")])
     check("scans are off until allowed", not svc.has_consent() and svc.deep_scan(["cam1"]) == 0)
     svc.give_consent("test")
     check("--allow-scans / Yes writes the permission", svc.has_consent())
     svc.save_devices([("cam1", "10.0.0.5"), ("new", "10.0.0.9")])
-    check("saving devices writes devices.csv and tells the window", service.load_devices()[0] == [("cam1", "10.0.0.5"), ("new", "10.0.0.9")]
+    check("saving devices stores them and tells the window", service.load_devices()[0] == [("cam1", "10.0.0.5"), ("new", "10.0.0.9")]
           and ("devices",) in events)
     shared.WEB_COMMANDS.put(("devices", [("cam1", "10.0.0.5")]))
     svc.pump()

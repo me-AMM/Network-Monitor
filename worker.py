@@ -5,7 +5,7 @@ import ipaddress, queue, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-import discovery, monitor, scanflow
+import discovery, monitor, scanflow, store
 
 
 class MonitorWorker(threading.Thread):
@@ -48,10 +48,10 @@ class MonitorWorker(threading.Thread):
             incident = None
         return {"status": "not_checked", "time": "never", "prev_status": None, "prev_time": None, "incident": incident}
 
-    def _save_waiting(self):
-        """Writes incidents that could not be saved earlier (incident_reports.csv was open in Excel)."""
+    def _finish(self):
+        """Completes an incident change that was cut off (monitor.finish_change)."""
         try:
-            monitor.flush_pending()
+            monitor.finish_change()
         except OSError:
             pass                               # still not possible: tried again next round
 
@@ -71,8 +71,8 @@ class MonitorWorker(threading.Thread):
                 rows = monitor.get_incident_reports()
             self.sent_version = v
             self.events.put(("incidents", rows))
-        except (PermissionError, OSError):
-            self._alert("Cannot read incident_reports.csv. Close it in Excel.")
+        except OSError:
+            self._alert("Cannot read the incident list. Check the disk.")
 
     def _flush_alerts(self):
         while monitor.ALERTS:
@@ -136,7 +136,7 @@ class MonitorWorker(threading.Thread):
 
     # ---- one round of checks
     def _round(self):
-        self._save_waiting()
+        self._finish()
         devices = list(self.devices)
         if not devices:
             self.events.put(("round", self.round_no, monitor.now()))
@@ -179,7 +179,14 @@ class MonitorWorker(threading.Thread):
         if went_quiet:
             threading.Thread(target=self._sweep, args=(went_quiet,), daemon=True).start()
 
+    def _backup(self):
+        try:
+            store.backup_today()
+        except OSError as e:
+            self._alert(f"The daily copy of the database could not be made. {e}")
+
     def _housekeeping(self):
+        self._backup()
         hour = datetime.now().strftime("%Y%m%d%H")
         if hour != self.hour:
             self.hour = hour
@@ -189,8 +196,8 @@ class MonitorWorker(threading.Thread):
             self.day = day
             try:
                 monitor.archive_old()
-            except (PermissionError, OSError):
-                self._alert("Could not archive old incidents. Close incident_reports.csv in Excel.")
+            except OSError:
+                self._alert("Could not archive old incidents. Check the free disk space.")
 
     def _sweep(self, devices):
         """A device stopped answering. Look once for its MAC address on its /24 (one sweep per network).
@@ -229,8 +236,8 @@ class MonitorWorker(threading.Thread):
         try:
             try:
                 monitor.archive_old()
-            except (PermissionError, OSError):
-                self._alert("Could not archive old incidents. Close incident_reports.csv in Excel.")
+            except OSError:
+                self._alert("Could not archive old incidents. Check the free disk space.")
             monitor.start_logs()
             for name, ip in self.devices:
                 self.states[name] = self._fresh(name)
@@ -255,5 +262,5 @@ class MonitorWorker(threading.Thread):
                 self.wake.wait(timeout=max(0.05, next_round - time.time()))
                 self.wake.clear()
         finally:
-            self._save_waiting()
+            self._finish()
             monitor.log_text(f"=== Monitor stopped {monitor.now()} ===")

@@ -20,14 +20,13 @@ from urllib.parse import urlencode
 from flask import Flask, Response, redirect, render_template_string, request, send_file, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-import csv_safe, dashboard, events, https_server, local_mail, monitor, page_style, rules, scanflow, settings, shared, tls_cert
+import csv_safe, dashboard, events, https_server, local_mail, monitor, page_style, rules, scanflow, settings, shared, tls_cert, store
 
 BASE_PORT = 1717
 CERT_FILE = os.path.join(monitor.DATA_DIR, "web_cert.pem")       # self-signed HTTPS certificate (made on first start)
 CERT_KEY_FILE = os.path.join(monitor.DATA_DIR, "web_key.pem")    # its private key: never share or upload it
 ADMIN_IDLE = 15 * 60                                             # an admin session ends after 15 min without a click
 LOOPBACK = ("127.0.0.1", "::1")
-USERS_FILE = os.path.join(monitor.DATA_DIR, "users.json")
 KEY_FILE = os.path.join(monitor.DATA_DIR, "secret.key")
 ACTION_LOG = os.path.join(monitor.DATA_DIR, "admin_actions.log")
 MIN_PASSWORD = 8
@@ -50,11 +49,7 @@ def _secret():
 
 
 def load_users():
-    try:
-        with open(USERS_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    return store.db.get("users", {})
 
 
 def save_user(name, password, role):
@@ -62,8 +57,7 @@ def save_user(name, password, role):
         users = load_users()
         ver = users.get(name, {}).get("ver", 0) + 1          # a new version ends every older session of this user
         users[name] = {"hash": generate_password_hash(password), "role": role, "ver": ver}
-        with open(USERS_FILE, "w", encoding="utf-8") as f:
-            json.dump(users, f)
+        store.db.put("users", users)
 
 
 def has_admin():

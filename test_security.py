@@ -5,9 +5,9 @@ NM-SEC-02  HTTPS, admin pages only over HTTPS (or on this PC), secure cookies, s
 NM-SEC-03  spreadsheet formulas in CSV files are turned into plain text
 NM-SEC-04  tamper-evident journal: incident events, audit events, CSV check, anchors
 """
-import csv, json, os, socket, ssl, subprocess, sys, time, urllib.request
+import json, os, socket, sqlite3, ssl, subprocess, sys, time, urllib.request
 
-import csv_safe, events, keystore, monitor, shared, web
+import csv_safe, events, keystore, monitor, shared, store, web
 from single_instance import AlreadyRunning, SingleInstance
 from testenv import TMP as tmp
 
@@ -166,10 +166,7 @@ def test_tamper_evident_journal(check):
     iid = monitor.create_incident("cam", "10.0.0.5", monitor.now(), details="=HYPERLINK(\"https://example.com\",\"x\")",
                                   incident_type="Risky service open (port 23)", severity="High", found_by="Quick")
     monitor.resolve_incident("cam", monitor.now(), None, "Risky service open (port 23)")
-    with open(monitor.INCIDENT_FILE, encoding="utf-8") as f:
-        raw = f.read()
-    check("the incident file stores the formula as plain text", "'=HYPERLINK" in raw)
-    check("... and the app reads it back unchanged",
+    check("the app reads a formula back unchanged",
           any(r["details"].startswith("=HYPERLINK") for r in monitor.get_incident_reports()))
     with open(events.JOURNAL.path, encoding="utf-8") as f:
         actions = [json.loads(line)["action"] for line in f]
@@ -178,12 +175,11 @@ def test_tamper_evident_journal(check):
     check("the check finds nothing wrong after normal work", events.run_check(monitor.get_all_incidents) == [])
     anchor = events.head()
 
-    rows = list(csv.DictReader(open(monitor.INCIDENT_FILE, encoding="utf-8")))
-    rows[0]["resolved_at"] = "2020-01-01 00:00:00"
-    with open(monitor.INCIDENT_FILE, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=monitor.FIELDS)
-        w.writeheader()
-        w.writerows(rows)
+    rows = monitor.get_incident_reports()
+    outside = sqlite3.connect(store.db.path)                            # another program, not the app's own connection
+    outside.execute("UPDATE incidents SET resolved_at = '2020-01-01 00:00:00' WHERE incident_id = ?", (rows[0]["incident_id"],))
+    outside.commit()
+    outside.close()
     problems = events.run_check(monitor.get_all_incidents)
     check("a row edited outside the app is found, with the incident and the field",
           any(rows[0]["incident_id"] in p and "resolved_at" in p for p in problems))

@@ -6,7 +6,7 @@ here does nothing, so the tests and the command-line tools work without a journa
     audit(action, actor, source, target, result, **details)   an admin action (login, device edit, rules ...)
     incident_event(action, row)                                an incident was opened, resolved or archived
     incident_events([(action, row), ...])                      several at once: all of them are written, or none
-    run_check(rows_fn)                                         verify the chain and compare it with the CSV files
+    run_check(rows_fn)                                         verify the chain and compare it with the incident list
 """
 import getpass
 import os
@@ -51,7 +51,7 @@ def load_key(base_dir):
 
 
 def init(base_dir, rows_fn):
-    """Opens the journal (or starts it). rows_fn() returns the current incident rows (CSV + archive).
+    """Opens the journal (or starts it). rows_fn() returns the current incident rows (current and archived).
     Returns the problems found while opening it ([] = fine)."""
     global JOURNAL
     folder = journal_dir(base_dir)
@@ -78,7 +78,7 @@ def audit(action, actor, source, target="", result="ok", **details):
 
 
 def incident_event(action, row):
-    """row = the incident with its exact CSV fields."""
+    """row = the incident with its exact fields."""
     incident_events([(action, row)])
 
 
@@ -86,6 +86,16 @@ def incident_events(items):
     if JOURNAL is not None:
         JOURNAL.append_many([("incident", action, "engine", "engine", row.get("incident_id", ""),
                               {k: str(v) for k, v in row.items()}) for action, row in items])
+
+
+def has_incidents(what, rows):
+    """True when the newest lines of the journal are already about exactly these incidents (after a crash)."""
+    if JOURNAL is None or not os.path.exists(JOURNAL.path):
+        return False
+    wanted = [(a, r["incident_id"]) for a, r in zip(what, rows)]
+    with _lock:
+        lines = [e for e in integrity_check.read_entries(JOURNAL.path) if e["category"] == "incident"]
+    return [(e["action"], e["target"]) for e in lines[-len(wanted):]] == wanted
 
 
 def run_check(rows_fn, now_text=""):
@@ -96,7 +106,7 @@ def run_check(rows_fn, now_text=""):
         problems, _, _ = journal.verify(JOURNAL.path, JOURNAL.key)
         if not problems:
             entries = integrity_check.read_entries(JOURNAL.path)
-            problems = integrity_check.compare_with_csv(integrity_check.rebuild_incidents(entries), rows_fn())
+            problems = integrity_check.compare_with_list(integrity_check.rebuild_incidents(entries), rows_fn())
         STATE.update(checked_at=now_text, ok=not problems, problems=problems, head=JOURNAL.head())
     audit("INTEGRITY_CHECK", "engine", "engine", result="ok" if not problems else "problem",
           anchor=JOURNAL.head(), problems=problems[:20])

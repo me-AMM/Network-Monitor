@@ -91,7 +91,7 @@ class Screens(unittest.TestCase):
     def test_the_result_survives_a_restart(self):
         testenv.clean()
         import device_ids
-        device_ids.sync(scanflow.SCAN_DIR, [("dev", "192.168.1.30")])
+        device_ids.sync([("dev", "192.168.1.30")])
         scanflow._save(scanflow.build_result("dev", "192.168.1.30", scan([161], "161")))
         self.assertTrue(scanflow.load_latest_all()["dev"]["UDP"]["findings"])
 

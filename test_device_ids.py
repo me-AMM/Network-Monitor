@@ -1,14 +1,13 @@
 """python test_device_ids.py  - every device has its own baseline and scan files (Phase 1, bug 4).
 No network and no nmap needed: the scans are made up."""
 import testenv                                                      # first: keeps the tests away from real data
-import copy, glob, json, os, unittest
+import json, os, unittest
 from unittest import mock
 
-import monitor, parser, scan_incidents, scanflow, scanner, scheduler, service, settings, shared
+import monitor, old_files, parser, scan_incidents, scanflow, scanner, scheduler, service, settings, shared, store
 
 testenv.use_temp_files()
 service.CONSENT_FILE = os.path.join(testenv.TMP, "scan_consent.txt")
-settings.SETTINGS_FILE = os.path.join(testenv.TMP, "settings.json")
 QUICK = "Quick"
 
 
@@ -35,10 +34,16 @@ def new_service(devices=None):
     return service.Service(dict(settings.DEFAULTS))
 
 
-def write_old(kind, name, data):
-    os.makedirs(scanflow.SCAN_DIR, exist_ok=True)
-    with open(os.path.join(scanflow.SCAN_DIR, f"{kind}_{name}_quick.json"), "w", encoding="utf-8") as f:
-        json.dump(data, f)
+def upgrade(devices, **files):
+    """The files of version 4.2.0, then the first start of this version."""
+    os.makedirs(os.path.join(testenv.TMP, "scans"), exist_ok=True)
+    for name, data in files.items():
+        with open(os.path.join(testenv.TMP, "scans", name + "_quick.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    with open(os.path.join(testenv.TMP, "devices.csv"), "w", encoding="utf-8") as f:
+        f.write("device_name,ip_address\n" + "".join(f"{n},{ip}\n" for n, ip in devices))
+    old_files.import_old()
+    return new_service()
 
 
 class DeviceIds(unittest.TestCase):
@@ -131,43 +136,38 @@ class DeviceIds(unittest.TestCase):
         import device_ids
         new_service([("cam", "10.0.0.1")])
         run("cam", "10.0.0.1")
-        with mock.patch("builtins.open", side_effect=PermissionError(13, "locked")):
+        with mock.patch.object(store.Database, "read", side_effect=store.StoreError("locked")):
             new_service()                                           # must not raise
         new_service([("cam", "10.0.0.1")])
         run("cam", "10.0.0.1", ports=(80, 8000))
         self.assertEqual(types("cam"), ["New open port (port 8000)"])
-        entries = device_ids.load(scanflow.SCAN_DIR)
-        with mock.patch("builtins.open", side_effect=PermissionError(13, "locked")):
-            self.assertRaises(OSError, device_ids.sync, scanflow.SCAN_DIR, [("cam", "10.0.0.1")])
-        self.assertEqual(device_ids.load(scanflow.SCAN_DIR), entries)
+        entries = device_ids.load()
+        with mock.patch.object(store.Database, "read", side_effect=store.StoreError("locked")):
+            self.assertRaises(OSError, device_ids.sync, [("cam", "10.0.0.1")])
+        self.assertEqual(device_ids.load(), entries)
 
     # ---- files of version 4.2.0, which were named after the device name
 
     def test_upgrade_keeps_a_matching_baseline(self):
-        write_old("baseline", "cam", scan_of("10.0.0.1"))
-        new_service([("cam", "10.0.0.1")])
+        upgrade([("cam", "10.0.0.1")], baseline_cam=scan_of("10.0.0.1"))
         run("cam", "10.0.0.1", ports=(80, 8000))
         self.assertEqual(types("cam"), ["New open port (port 8000)"])
 
     def test_upgrade_gives_a_shared_baseline_to_its_owner_only(self):
-        write_old("baseline", "cam_1", scan_of("10.0.0.2"))
-        new_service([("cam 1", "10.0.0.1"), ("cam_1", "10.0.0.2")])
+        upgrade([("cam 1", "10.0.0.1"), ("cam_1", "10.0.0.2")], baseline_cam_1=scan_of("10.0.0.2"))
         run("cam 1", "10.0.0.1", ports=(8000,), mac="AA:AA:AA:AA:AA:03")
         run("cam_1", "10.0.0.2", ports=(80, 8000))
         self.assertEqual((types("cam 1"), types("cam_1")), ([], ["New open port (port 8000)"]))
 
     def test_upgrade_after_a_confirmed_move(self):
         """The old baseline still has the old address, but the newest scan proves it is the same device (MAC)."""
-        write_old("baseline", "cam", scan_of("10.0.0.1"))
-        new = scan_of("10.0.0.9")
-        write_old("latest", "cam", {"name": "cam", "ip": "10.0.0.9", "scan": new, "scan_type": QUICK, "findings": []})
-        new_service([("cam", "10.0.0.9")])
+        upgrade([("cam", "10.0.0.9")], baseline_cam=scan_of("10.0.0.1"),
+                latest_cam={"name": "cam", "ip": "10.0.0.9", "scan": scan_of("10.0.0.9"), "scan_type": QUICK, "findings": []})
         run("cam", "10.0.0.9", ports=(80, 8000))
         self.assertEqual(types("cam"), ["New open port (port 8000)"])
 
     def test_upgrade_drops_a_baseline_of_another_device(self):
-        write_old("baseline", "cam", scan_of("10.0.0.1"))
-        new_service([("cam", "10.0.0.9")])
+        upgrade([("cam", "10.0.0.9")], baseline_cam=scan_of("10.0.0.1"))
         run("cam", "10.0.0.9", ports=(80, 8000), mac="AA:AA:AA:AA:AA:02")
         self.assertEqual(types("cam"), [])
 

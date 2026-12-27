@@ -843,13 +843,13 @@ class MailboxPasswordDialog(Dialog):
 
 # ---------------------------------------------------------------- settings dialog
 class SettingsDialog(Dialog):
-    """Running in the background (tray) and email alerts. Saved in settings.json."""
+    """Running in the background (tray) and email alerts. """
 
     SECURITY = {"STARTTLS (port 587)": "starttls", "SSL (port 465)": "ssl", "None": "none"}
     BIND = {"All my networks": "all", "This PC only": "local"}
 
     def __init__(self, master, app):
-        super().__init__(master, "Settings", 640, 700, "These settings are saved in settings.json next to the program.")
+        super().__init__(master, "Settings", 640, 700, "These settings are kept for the next start.")
         self.app = app
         cfg = app.svc.cfg
         body = ctk.CTkScrollableFrame(self.body, fg_color="transparent")
@@ -1159,7 +1159,7 @@ class SettingsDialog(Dialog):
         try:
             self.app.svc.save_settings(cfg)
         except OSError as e:
-            self.error.configure(text=f"Could not save settings.json ({e}).", text_color=RED_TEXT)
+            self.error.configure(text=f"Could not save the settings ({e}).", text_color=RED_TEXT)
             return
         self.app._alert("Settings saved. Restart Network Monitor to apply the web page and mailbox changes." if web_changed
                         else "Settings saved.", 12 if web_changed else 5, error=False)

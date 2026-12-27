@@ -1,11 +1,12 @@
 """Incident cache, archive, change-only logs and rotation, Quick/Deep baselines, the scan timetable, rules
 upload/restore, moved-device detection, the web page and the dashboards. No network, no nmap and no window needed."""
-import copy, csv, json, os, queue, shutil, time
+import copy, csv, json, os, queue, shutil, sqlite3, time
 from datetime import datetime, timedelta
 
 import pytest
 
-import dashboard, device_ids, discovery, monitor, parser, rules, scan_incidents, scanflow, scheduler, shared, web
+import dashboard, discovery, monitor, old_files, parser, rules, scan_incidents, scanflow, scheduler, shared, store, web
+import testenv
 import worker as worker_mod
 from testenv import TMP as tmp
 
@@ -13,11 +14,8 @@ here = os.path.dirname(os.path.abspath(__file__))
 
 
 def reset_incidents():
-    for f in (monitor.INCIDENT_FILE, monitor.ARCHIVE_FILE):
-        if os.path.exists(f):
-            os.remove(f)
-    monitor._cache.update(rows=None, stamp=None, path=None)
-    shutil.rmtree(scan_incidents.SCAN_DIR, ignore_errors=True)
+    testenv.clean()
+
 
 def opened(name):
     return {r["incident_type"]: r for r in monitor.open_incidents(name)}
@@ -55,32 +53,26 @@ def token(c):
 
 def test_incident_cache(check):
     reset_incidents()
-    with open(monitor.INCIDENT_FILE, "w", newline="", encoding="utf-8") as f:       # a version 1 file
-        w = csv.writer(f)
-        w.writerow(monitor.FIELDS[:-1])
-        w.writerow(["INC-1", "pc1", "10.0.0.1", "No ping response", "High", "Open", "2026-01-01 10:00:00", "", "x"])
-        w.writerow(["INC-2", "pc1", "10.0.0.1", "Risky service open (port 23)", "High", "Open", "2026-01-01 10:00:00", "", "y"])
-    rows = monitor.get_incident_reports()
-    check("a version 1 file gets the found_by column (Ping / Deep)", [r["found_by"] for r in rows] == ["Ping", "Deep"])
-    with open(monitor.INCIDENT_FILE, encoding="utf-8") as f:
-        check("the file itself is updated too", f.readline().strip().endswith("found_by"))
-
+    monitor.create_incident("pc1", "10.0.0.1", monitor.now())
     calls = {"n": 0}
-    real_read = monitor._read_file
-    monitor._read_file = lambda p: (calls.__setitem__("n", calls["n"] + 1), real_read(p))[1]
-    v = monitor.version()
+    real_read = store.Database.incidents
+    store.Database.incidents = lambda *a, **k: (calls.__setitem__("n", calls["n"] + 1), real_read(*a, **k))[1]
+    monitor.get_open_incident("pc1")
+    calls["n"], v = 0, monitor.version()
     for _ in range(200):
         monitor.get_open_incident("pc1")
-    check("200 lookups read the file 0 times (cache)", calls["n"] == 0)
+    check("200 lookups read the incidents 0 times (cache)", calls["n"] == 0)
     monitor.create_incident("pc2", "10.0.0.2", monitor.now())
     monitor.resolve_incident("pc2", monitor.now())
-    check("open and close do not re-read the file", calls["n"] == 0)
+    monitor.get_open_incident("pc1")
     check("each change bumps the version", monitor.version() == v + 2)
-    time.sleep(0.05)
-    with open(monitor.INCIDENT_FILE, "a", newline="", encoding="utf-8") as f:     # someone edits the file
-        csv.writer(f).writerow(["INC-9", "pc9", "10.0.0.9", "No ping response", "High", "Open", monitor.now(), "", "", "Ping"])
-    check("an outside edit of the file is noticed", monitor.get_open_incident("pc9") == "INC-9" and calls["n"] == 1)
-    monitor._read_file = real_read
+    calls["n"] = 0
+    other = sqlite3.connect(store.db.path)                                       # someone changes the database
+    other.execute("INSERT INTO incidents VALUES ('INC-9','pc9','10.0.0.9','No ping response','High','Open','2026-01-01 10:00:00','','','Ping',0)")
+    other.commit()
+    other.close()
+    check("an outside change is noticed", monitor.get_open_incident("pc9") == "INC-9" and calls["n"] == 1)
+    store.Database.incidents = real_read
     check("one issue is still one incident", monitor.create_incident("pc1", "10.0.0.1", monitor.now()) is None)
 
 
@@ -208,14 +200,17 @@ def test_version_1_files(check):
     quick, deep = samples()
     res = scanflow.build_result("old1", "192.168.1.10", copy.deepcopy(deep))
     reset_incidents()
-    os.makedirs(scan_incidents.SCAN_DIR, exist_ok=True)
-    with open(os.path.join(scan_incidents.SCAN_DIR, "baseline_old1.json"), "w") as f:
+    testenv.clean()
+    os.makedirs(os.path.join(tmp, "scans"))
+    with open(os.path.join(tmp, "devices.csv"), "w") as f:
+        f.write(f"device_name,ip_address\nold1,{deep['ip']}\n")
+    with open(os.path.join(tmp, "scans", "baseline_old1.json"), "w") as f:
         json.dump(deep, f)
     v1 = dict(res)
     v1.pop("scan_type")
-    with open(os.path.join(scanflow.SCAN_DIR, "latest_old1.json"), "w") as f:
+    with open(os.path.join(tmp, "scans", "latest_old1.json"), "w") as f:
         json.dump(v1, f)
-    device_ids.sync(scanflow.SCAN_DIR, [("old1", deep["ip"])])            # what the program does when it starts
+    old_files.import_old()                                                # what the program does when it starts
     check("a version 1 baseline becomes the Deep baseline", scan_incidents.load_baseline("old1", "Deep")["ports"] == deep["ports"])
     latest = scanflow.load_latest_all()
     check("a version 1 scan result loads as Deep", latest["old1"]["Deep"] and latest["old1"]["Quick"] is None)

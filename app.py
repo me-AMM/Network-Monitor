@@ -19,7 +19,7 @@ import argparse, os, platform, queue, signal, sys, time
 if platform.system() != "Windows":
     sys.exit("Network Monitor runs on Windows only.")
 
-import data_dir, events, keystore, local_mail, mailer, monitor, scanner, settings, shared      # noqa: E402
+import data_dir, events, keystore, local_mail, mailer, monitor, old_files, scanner, settings, shared, store      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
 
 
@@ -34,7 +34,7 @@ def parse_args():
     p.add_argument("--tray", action="store_true", help="start with the window hidden in the tray")
     p.add_argument("--allow-scans", action="store_true",
                    help="give the one-time permission to scan (only for devices you own or may test)")
-    p.add_argument("--test-email", action="store_true", help="send a test email with the settings in settings.json")
+    p.add_argument("--test-email", action="store_true", help="send a test email with the saved settings")
     p.add_argument("--set-password", choices=["admin", "viewer", "mailbox"], metavar="admin|viewer|mailbox",
                    help="set the web page password for admin or viewer, or the mailbox page password, then exit")
     p.add_argument("--show-fingerprint", action="store_true", help="print the HTTPS certificate fingerprint, then exit")
@@ -51,6 +51,15 @@ def files_stay_in_place(bundle, program):
         raise RuntimeError(f"The program unpacks itself to {bundle}. Build it with --onedir.")
 
 
+def check_database(path):
+    test = store.Database(path)
+    try:
+        test.put("test", [1])
+        assert test.get("test") == [1] and not test.problem()
+    finally:
+        test.close()
+
+
 def check_build(out_file):
     """Load every part that only fails inside a packaged exe (native DLLs, hidden imports) and
     write OK or the error to out_file. build.bat runs this on the new exe, so a bundle that is
@@ -61,6 +70,7 @@ def check_build(out_file):
         ("HTTPS certificate (cryptography)", lambda d: __import__("tls_cert").ensure_certificate(
             os.path.join(d, "c.pem"), os.path.join(d, "k.pem"))),
         ("TLS for the web pages (cheroot)", lambda d: __import__("cheroot.ssl.builtin")),
+        ("database (SQLite)", lambda d: check_database(os.path.join(d, "t.db"))),
         ("web page (Flask)", lambda d: __import__("web")),
         ("mailbox page", lambda d: __import__("mail_web")),
         ("mail server (aiosmtpd)", lambda d: __import__("aiosmtpd.controller")),
@@ -141,13 +151,17 @@ def prepare_for_setup(out_file):
                              + ", ".join(moved["still_readable"]))
         else:
             events.load_key(data_dir.DATA_DIR)          # the service cannot read it from this person's Credential Manager
+            if not take_lock():
+                raise AlreadyRunning(monitor.DATA_DIR)
+            open_data()                                 # here someone sees the problem, in the service nobody would
+            store.db.close()
             code, text = 0, data_dir.ADVICE if moved else ""
     except keystore.KeyMissing as e:
         code, text = 1, str(e)
     except AlreadyRunning:
         code, text = 1, "Network Monitor is still running. Quit it (tray icon > Quit) and run the setup again."
     except OSError as e:
-        code, text = 1, f"The data could not be moved to the private folder, so nothing was changed. {e}"
+        code, text = 1, f"The data could not be prepared. Nothing was deleted, and the old files are still there. {e}"
     with open(out_file, "w", encoding="ascii", errors="replace") as f:
         f.write(text)
     return code
@@ -195,6 +209,22 @@ def report_data_folder(svc):
         svc.events.put(("alert", f"{data_dir.DATA_DIR} could not be protected. Other Windows users may be able to read it."))
 
 
+def open_data():
+    """Before anything else uses the data, after the lock: repairs a damaged database, or moves the old files into a new one.
+    Returns what an admin should know, or "". Raises OSError when the program must not start."""
+    text = store.repair()
+    moved = old_files.import_old()
+    if moved:
+        if moved["imported"]:
+            text += (f"The data moved into a database: {moved['devices']} devices and {moved['incidents']} incidents, all compared "
+                     f"with the old files. The old files are kept in {moved['folder']}. ")
+        if moved["damaged"]:
+            text += "These old files were damaged and could not be used: " + ", ".join(moved["damaged"]) + ". "
+        if moved["left"]:
+            text += "These old files are open in another program and move at the next start: " + ", ".join(moved["left"]) + "."
+    return text
+
+
 def open_log():
     """Opens the tamper-evident log (NM-SEC-04), after the lock. Raises KeyMissing."""
     problems = events.init(monitor.DATA_DIR, monitor.get_all_incidents)
@@ -208,9 +238,10 @@ def open_log():
 def run_service(stopping):
     """The engine without a window or a terminal, until stopping is set. Windows runs this (winservice.py)."""
     data_dir.prepare()
-    cfg = settings.load()
     if not take_lock():
         raise AlreadyRunning(monitor.DATA_DIR)
+    news = open_data()
+    cfg = settings.load()
     open_log()
     import service
     svc = service.Service(cfg)
@@ -221,6 +252,8 @@ def run_service(stopping):
 
     svc.listeners.append(on_event)
     report_data_folder(svc)
+    if news:
+        svc.events.put(("alert", news))
     try:
         svc.start()
         if shared.WEB["error"]:
@@ -266,7 +299,7 @@ def run_headless(svc, allow_scans):
             import web
             say(f"  Certificate:    SHA-256 {web.certificate_fingerprint()}")
         else:
-            say("  HTTPS is off:   the web page is viewer-only for other computers (turn on web_https in settings.json)")
+            say("  HTTPS is off:   the web page is viewer-only for other computers (turn on HTTPS in Settings)")
         if shared.WEB["first_run"]:
             say(f"  First run:      open {shared.web_url('localhost')} ON THIS COMPUTER to set the admin password.")
             say("                  Or set it from this terminal:  python app.py --set-password admin")
@@ -284,9 +317,9 @@ def run_headless(svc, allow_scans):
         problem = mailer.problem_with(svc.cfg)
         say(f"  Email alerts:   to {svc.cfg['mail_to']}" if not problem else f"  Email alerts:   ON, but {problem}")
     else:
-        say("  Email alerts:   off (see docs/USER_GUIDE.txt: settings.json)")
+        say("  Email alerts:   off (see docs/USER_GUIDE.txt)")
     if not svc.cfg["local_mailbox"]:
-        say("  Local mailbox:  off (local_mailbox in settings.json)")
+        say("  Local mailbox:  off (see Settings)")
     elif local_mail.running():
         say(f"  Local mailbox:  mail server on {local_mail.address()} (this PC only). Every alert is kept there,")
         say("                  as .eml files in the mailbox folder.")
@@ -298,7 +331,7 @@ def run_headless(svc, allow_scans):
         elif svc.cfg["mailbox_page"]:
             say(f"  Mailbox page:   {(service.mail_web.STATE['error'] if service.mail_web else service.MAIL_WEB_ERROR) or 'not running'}")
         else:
-            say("  Mailbox page:   off (mailbox_page in settings.json)")
+            say("  Mailbox page:   off (see Settings)")
     else:
         say(f"  Local mailbox:  {local_mail.STATE['error']}")
     if shared.WEB["port"] and svc.cfg["admin_login_code"]:
@@ -306,7 +339,7 @@ def run_headless(svc, allow_scans):
             say("  Admin sign-in:  password, then a one-time code sent to the local mailbox")
         else:
             say("  Admin sign-in:  NOT possible on the web page: its one-time code needs the local mailbox.")
-            say("                  Switch on local_mailbox in settings.json, or admin_login_code off.")
+            say("                  Switch on the local mailbox in Settings, or the admin sign-in code off.")
     say(f"  nmap: {yes(scanner.find_nmap())}   full scan rights (Administrator): {yes(scanner.is_admin())}")
     say(f"  Files are saved in {monitor.DATA_DIR}")
     if events.JOURNAL is not None:
@@ -348,6 +381,14 @@ def main():
         text = f"Network Monitor could not prepare its data folder, so it did not start. No data was lost.\n\n{e}"
         say(text) if args.headless else show_message(text)
         return 5
+    news = ""
+    if take_lock():                         # one running copy per folder (NM-SEC-01). It moved the data already when it runs.
+        try:
+            news = open_data()
+        except OSError as e:
+            text = f"Network Monitor could not open its database, so it did not start.\n\n{e}"
+            say(text) if args.headless else show_message(text)
+            return 5
     cfg = settings.load()
     if args.set_password:
         return set_password(args.set_password)
@@ -387,6 +428,8 @@ def main():
             headless = True
     svc = service.Service(cfg)
     report_data_folder(svc)
+    if news:
+        svc.events.put(("alert", news))
     if headless:
         return run_headless(svc, args.allow_scans)
     try:                          # its own taskbar button and icon, not grouped under Python

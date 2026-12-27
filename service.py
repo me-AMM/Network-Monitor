@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import csv, ipaddress, os, queue, subprocess, sys, threading, time
 
-import csv_safe, device_ids, devices_io, discovery, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared
+import csv_safe, device_ids, devices_io, discovery, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store
 from worker import MonitorWorker
 
 try:
@@ -62,25 +62,15 @@ def open_path(path):
 
 
 def load_devices():
-    """(devices, problem). Creates an empty devices.csv when it is missing."""
-    if not os.path.exists(monitor.CSV_FILE):
-        write_devices([])
-        return [], "devices.csv was missing, so a new empty one was created."
+    """(devices, problem)"""
     try:
-        devices = monitor.load_devices(monitor.CSV_FILE)
-    except Exception:
-        return [], "Could not read devices.csv. Fix it, or add the devices again with Edit devices."
-    if len(devices) > shared.MAX_DEVICES:
-        return devices[:shared.MAX_DEVICES], (f"devices.csv has more than {shared.MAX_DEVICES} devices. "
-                                              f"Only the first {shared.MAX_DEVICES} are used.")
-    return devices, None
+        return store.db.devices(), None
+    except OSError as e:
+        return [], str(e)
 
 
 def write_devices(devices):
-    with open(monitor.CSV_FILE, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["device_name", "ip_address"])
-        writer.writerows([csv_safe.csv_safe(n), csv_safe.csv_safe(ip)] for n, ip in devices)
+    store.db.save_devices(devices)
 
 
 class Service:
@@ -110,11 +100,11 @@ class Service:
     def _save_ids(self, change, *args):
         """change = device_ids.sync or device_ids.move. When the disk refuses, it is tried again every round."""
         try:
-            change(scanflow.SCAN_DIR, *args)
+            change(*args)
             self.ids_retry = None
         except OSError:
             self.ids_retry = (change, *args)
-            monitor.warn("Could not write scans\\device_ids.json. It will be tried again. Check the free disk space.")
+            monitor.warn("Could not save the device IDs. It will be tried again. Check the free disk space.")
 
     # ---- start and stop
     def start(self, with_web=True):
@@ -195,7 +185,7 @@ class Service:
 
     # ---- settings
     def save_settings(self, cfg, who=None):
-        """Raises OSError when settings.json cannot be written."""
+        """Raises OSError when it cannot be written."""
         changed = {k: ("(hidden)" if k == "smtp_password" else v) for k, v in cfg.items() if self.cfg.get(k) != v}
         self.cfg = dict(cfg)
         settings.save(self.cfg)
@@ -359,8 +349,8 @@ class Service:
         old = dict(self.devices)
         try:
             write_devices(devices)
-        except PermissionError:
-            return "devices.csv is open in another program. Close it and save again."
+        except OSError as e:
+            return f"The device list was not saved. {e}"
         self._save_ids(device_ids.sync, list(devices))     # a new IP address starts with a new baseline
         new = dict(devices)
         events.audit("DEVICES_SAVED", who or events.desktop_actor(), "web" if (who or "").startswith("web") else "desktop",
@@ -458,7 +448,7 @@ class Service:
         try:
             ok = scanflow.accept_baseline(name, kind)
         except (PermissionError, OSError):
-            self._alert("Could not save. Close incident_reports.csv in Excel and try again.")
+            self._alert("Could not save. Check the free disk space and try again.")
             return False
         if ok:
             events.audit("ACCEPT_AS_NORMAL", events.desktop_actor(), "desktop", target=name, scan=kind)
@@ -504,10 +494,10 @@ class Service:
         devices = [(n, new_ip if n == name else ip) for n, ip in self.devices]
         try:
             write_devices(devices)
-        except PermissionError:
+        except OSError:
             with shared.LOCK:
                 shared.STATE["moves"][name] = pending
-            self._alert("devices.csv is open in another program. Close it and try again.")
+            self._alert("The device list could not be saved. Check the free disk space and try again.")
             return
         self._save_ids(device_ids.move, name, new_ip)
         self.devices = devices

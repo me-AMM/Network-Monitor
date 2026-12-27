@@ -1,13 +1,13 @@
 """Upload and empty the device list (desktop window only).
 
-Upload REPLACES devices.csv with a checked CSV file (first line: device_name,ip_address).
-Empty clears devices.csv. Both save a copy of the current list first (backups\\devices, newest 20 kept),
+Upload REPLACES the device list with a checked CSV file (first line: device_name,ip_address).
+Empty clears it. Both save a copy of the current list first (backups\\devices, newest 20 kept),
 so a mistake can be undone by uploading the copy again.
 """
-import csv, glob, hashlib, os, shutil
+import csv, glob, hashlib, os
 from datetime import datetime
 
-import csv_safe, monitor, shared
+import csv_safe, monitor, shared, store
 
 BACKUP_DIR = os.path.join(monitor.DATA_DIR, "backups", "devices")
 KEEP_BACKUPS = 20
@@ -76,8 +76,9 @@ def file_sha256(path):
 
 
 def backup():
-    """Copies the current devices.csv into backups\\devices. Returns the copy's path, or None if there is no list."""
-    if not os.path.exists(monitor.CSV_FILE):
+    """Writes the current list as a CSV file into backups\\devices. Returns its path, or None if the list is empty."""
+    devices = store.db.devices()
+    if not devices:
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
@@ -86,7 +87,7 @@ def backup():
     while os.path.exists(target):
         target = os.path.join(BACKUP_DIR, f"devices_{stamp}_{n}.csv")
         n += 1
-    shutil.copy2(monitor.CSV_FILE, target)
+    csv_safe.write_rows(target, ["device_name", "ip_address"], devices)
     for old in sorted(glob.glob(os.path.join(BACKUP_DIR, "devices_*.csv")), key=os.path.getmtime, reverse=True)[KEEP_BACKUPS:]:
         try:
             os.remove(old)

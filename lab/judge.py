@@ -17,7 +17,7 @@ sys.path.insert(0, program)
 import monitor, scan_incidents, scanflow, scanner, shared                      # noqa: E402
 
 monitor.INCIDENT_FILE, monitor.ARCHIVE_FILE = os.path.join(data, "incident_reports.csv"), os.path.join(data, "incident_archive.csv")
-monitor.CSV_FILE = os.path.join(data, "devices.csv")
+monitor.CSV_FILE = os.path.join(data, "devices.csv")            # these three only matter for 4.2.0 and 4.3.0
 scan_incidents.SCAN_DIR = scanflow.SCAN_DIR = scanner.SCAN_DIR = os.path.join(data, "scans")
 
 
@@ -41,7 +41,8 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "expected.csv
     devices = list({r["device"]: r["ip"] for r in csv.DictReader(f)}.items())
 try:
     import device_ids
-    device_ids.sync(scanflow.SCAN_DIR, devices)
+    old_way = "folder" in device_ids.sync.__code__.co_varnames        # up to 4.3.0
+    device_ids.sync(scanflow.SCAN_DIR, devices) if old_way else device_ids.sync(devices)
 except ImportError:
     pass                                        # version 4.2.0
 shared.STATE["scans"] = scanflow.load_latest_all()

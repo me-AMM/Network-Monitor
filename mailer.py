@@ -3,8 +3,8 @@
 Alerts that arrive close together (a scan can open several incidents at once) are collected for a few seconds
 and sent as ONE email, so a burst does not fill the inbox. Every email goes to the built-in local mailbox
 (local_mail.py) while it runs, and also to a real mail server when "Send email alerts" is on (smtplib).
-The settings are in settings.json, so this also works on a server with no window.
-The mail password can be kept out of settings.json with the NETMON_SMTP_PASSWORD environment variable.
+The settings are in the database, so this also works on a server with no window.
+The mail password can be kept out of the database with the NETMON_SMTP_PASSWORD environment variable.
 """
 import os, queue, re, smtplib, socket, ssl, threading, time
 from email.message import EmailMessage

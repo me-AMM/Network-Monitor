@@ -10,23 +10,21 @@ atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 
 
 def use_temp_files():
-    """Points every incident, log and scan file at the temporary folder (also on version 4.2.0 code)."""
-    import monitor, scan_incidents, scanflow, scanner
-    monitor.CSV_FILE = os.path.join(TMP, "devices.csv")
-    monitor.INCIDENT_FILE = os.path.join(TMP, "incident_reports.csv")
-    monitor.ARCHIVE_FILE = os.path.join(TMP, "incident_archive.csv")
+    """Points every log and scan file at the temporary folder."""
+    import monitor, scanner
     monitor.LOG_FILE = os.path.join(TMP, "monitor_log.txt")
     monitor.CSV_LOG = os.path.join(TMP, "monitor_log.csv")
     monitor.LOG_DIR = os.path.join(TMP, "logs")
-    scan_incidents.SCAN_DIR = scanflow.SCAN_DIR = scanner.SCAN_DIR = os.path.join(TMP, "scans")
+    scanner.SCAN_DIR = os.path.join(TMP, "scans")
     return TMP
 
 
 def clean():
-    """Empties the temporary folder (except the rules tables) and forgets the incident list kept in memory."""
-    import monitor
+    """Empties the temporary folder (except the rules tables) and forgets everything kept in memory."""
+    import monitor, store
+    store.db.close()
     for name in set(os.listdir(TMP)) - {"rules.csv", "device_types.csv"}:
         path = os.path.join(TMP, name)
         shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
-    monitor._cache.update(rows=None, stamp=None, path=None)
+    monitor._cache.update(rows=None, stamp=None)
     monitor.ALERTS.clear()

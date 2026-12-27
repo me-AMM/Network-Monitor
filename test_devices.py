@@ -1,7 +1,7 @@
 """Upload device list and Empty device list (desktop window actions). No network, no nmap and no window needed."""
-import csv, os
+import os
 
-import devices_io, monitor, service, settings, shared
+import devices_io, service, settings, shared, store
 from testenv import TMP as tmp
 
 
@@ -12,8 +12,7 @@ def write(name, text):
     return path
 
 def current():
-    with open(monitor.CSV_FILE, newline="", encoding="utf-8-sig") as f:
-        return [tuple(r) for r in csv.reader(f)][1:]
+    return store.db.devices()
 
 
 def test_reading_an_upload(check):
@@ -39,7 +38,7 @@ def test_upload_and_empty(check):
     service.write_devices([("old1", "10.9.9.1"), ("old2", "10.9.9.2")])
     svc = service.Service(settings.load())
     problems, saved = svc.upload_devices(good)
-    check("upload replaces devices.csv (old devices are gone)", problems == [] and current() == [("router", "192.168.1.1"), ("cam 1", "192.168.1.20")])
+    check("upload replaces the list (old devices are gone)", problems == [] and current() == [("router", "192.168.1.1"), ("cam 1", "192.168.1.20")])
     check("the service uses the new list", svc.devices == [("router", "192.168.1.1"), ("cam 1", "192.168.1.20")])
     with open(saved, newline="", encoding="utf-8-sig") as f:
         check("the old list was backed up first", "old1" in f.read())
@@ -48,7 +47,7 @@ def test_upload_and_empty(check):
     check("a bad upload changes nothing and makes no backup", problems and saved is None and current() == before)
 
     problem, saved = svc.empty_devices()
-    check("empty leaves only the header", problem is None and current() == [] and svc.devices == [])
+    check("empty leaves no device", problem is None and current() == [] and svc.devices == [])
     with open(saved, newline="", encoding="utf-8-sig") as f:
         check("the list was backed up before emptying", "router" in f.read())
     check("the emptied list reloads as empty", service.load_devices() == ([], None))

@@ -5,7 +5,7 @@ import json, os, re, smtplib, socket, ssl, threading, time, types
 
 import pytest
 
-import app, events, local_mail, mail_web, mailer, monitor, service, settings, tray, web
+import app, events, local_mail, mail_web, mailer, monitor, service, settings, store, tray, web
 from testenv import TMP as tmp
 
 LAN, HTTPS = {"REMOTE_ADDR": "192.168.1.20"}, "https://localhost"
@@ -103,16 +103,13 @@ def signed_in_admin():
 def test_settings(check):
     d = settings.DEFAULTS
     check("the local mailbox is on by default, on port 2525", d["local_mailbox"] is True and d["local_mail_port"] == 2525)
-    with open(settings.SETTINGS_FILE, "w") as f:
-        json.dump({"local_mail_port": 1717, "web_port": 1717}, f)
+    store.db.put("settings", {"local_mail_port": 1717, "web_port": 1717})
     same = settings.load()["local_mail_port"]
-    with open(settings.SETTINGS_FILE, "w") as f:
-        json.dump({"local_mail_port": 25}, f)
+    store.db.put("settings", {"local_mail_port": 25})
     check("a port below 1024 or the web page's own port goes back to 2525", same == 2525 and settings.load()["local_mail_port"] == 2525)
     check("the mailbox page is on by default, on its own port 1725, for all networks",
           d["mailbox_page"] is True and d["mailbox_page_port"] == 1725 and d["mailbox_page_bind"] == "all")
-    with open(settings.SETTINGS_FILE, "w") as f:
-        json.dump({"mailbox_page_port": 2525, "mailbox_page_bind": "everywhere"}, f)
+    store.db.put("settings", {"mailbox_page_port": 2525, "mailbox_page_bind": "everywhere"})
     loaded = settings.load()
     check("the mailbox page cannot share a port with the mail server; a bad 'listen on' becomes all",
           loaded["mailbox_page_port"] == 1725 and loaded["mailbox_page_bind"] == "all")

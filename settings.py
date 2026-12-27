@@ -1,14 +1,5 @@
-"""Settings remembered between runs, saved in settings.json next to the program.
-
-The desktop window changes them in Settings. Without a window (--headless), edit settings.json by hand
-(see docs/USER_GUIDE.txt) and test the mail settings with:  python app.py --test-email
-"""
-import json, os, threading
-
-import monitor
-
-SETTINGS_FILE = os.path.join(monitor.DATA_DIR, "settings.json")
-LOCK = threading.Lock()
+"""Settings remembered between runs, in the database (store.py)."""
+import store
 
 DEFAULTS = {
     "theme": "dark",                # dark or light
@@ -42,13 +33,12 @@ DEFAULTS = {
 def load():
     data = dict(DEFAULTS)
     try:
-        with open(SETTINGS_FILE, encoding="utf-8") as f:
-            saved = json.load(f)
+        saved = store.db.get("settings", {})
         if isinstance(saved, dict):
             for key, value in saved.items():
                 if key in DEFAULTS and type(value) is type(DEFAULTS[key]):
                     data[key] = value
-    except (OSError, ValueError):
+    except OSError:
         pass
     if not 1 <= data["smtp_port"] <= 65535:
         data["smtp_port"] = DEFAULTS["smtp_port"]
@@ -82,10 +72,5 @@ def port_problem(cfg):
 
 
 def save(data):
-    """Writes settings.json in one go (it can hold the mail password, so keep the program folder private)."""
-    clean = {k: data.get(k, v) for k, v in DEFAULTS.items()}
-    with LOCK:
-        tmp = SETTINGS_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(clean, f, indent=2)
-        os.replace(tmp, SETTINGS_FILE)
+    """Raises OSError when it cannot be written. It can hold the mail password; the data folder is private."""
+    store.db.put("settings", {k: data.get(k, v) for k, v in DEFAULTS.items()})

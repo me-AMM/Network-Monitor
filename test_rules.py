@@ -149,7 +149,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(monitor.open_incidents("dev")), 1, "an incident was closed without looking at any rule")
         self.assertTrue(result["problem"])
         self.assertNotIn(result["risk"], ("Low", "None found"), "must not look safe")
-        scanflow.store(result)
+        scanflow.remember(result)
         self.assertFalse(scanflow.accept_baseline("dev", "Quick"))
         self.assertEqual(len(monitor.open_incidents("dev")), 1, "Accept as normal closed a risk nobody could judge")
 

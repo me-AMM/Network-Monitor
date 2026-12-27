@@ -160,7 +160,7 @@ class Remembering(unittest.TestCase):
 
     def result(self, s):
         r = scanflow.build_result("dev", "192.168.1.30", s)
-        scanflow.store(r)
+        scanflow.remember(r)
         return r
 
     def test_a_service_recognised_earlier_today_is_remembered(self):

@@ -1,4 +1,4 @@
-"""Opens, keeps and closes scan incidents in incident_reports.csv (same file as the ping incidents).
+"""Opens, keeps and closes scan incidents (same table as the ping incidents).
 
 Each device (see device_ids.py) has two baselines, one per scan type: the first Quick scan and the first Deep scan (or the one
 you accept as normal). A scan is only compared with the baseline of its own type, so a Quick scan never
@@ -15,43 +15,30 @@ Who may close what:
 - "Accept as normal" closes the change incidents (new port, software, MAC) of that scan type.
   Accepting a Deep scan also closes the Quick ones and starts a fresh Quick baseline.
 """
-import json, os, re
+import re
 
-import device_ids, monitor, parser
+import device_ids, monitor, parser, store
 
 PREFIXES = monitor.SCAN_PREFIXES
 CHANGE_PREFIXES = ("New open port", "Software changed", "Device changed")
 QUICK, DEEP, UDP = "Quick", "Deep", "UDP"
-SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 _PORT_KEY = re.compile(r"\((?:UDP )?port (\d+)\)$")
-
-
-def _baseline_path(name, kind=DEEP):
-    return device_ids.file_path(SCAN_DIR, "baseline", name, kind)
 
 
 def load_baseline(name, kind=DEEP):
     try:
-        with open(_baseline_path(name, kind), encoding="utf-8") as f:
-            base = json.load(f)
-        base.setdefault("scan_type", kind)
-        return base
-    except (OSError, ValueError):
+        base = store.db.get(device_ids.document("baseline", name, kind))
+    except OSError:
         return None
+    return dict(base, scan_type=base.get("scan_type") or kind) if base else None
 
 
 def save_baseline(name, scan, kind=None):
-    os.makedirs(SCAN_DIR, exist_ok=True)
-    kind = kind or scan.get("scan_type") or DEEP
-    with open(_baseline_path(name, kind), "w", encoding="utf-8") as f:
-        json.dump(scan, f)
+    store.db.put(device_ids.document("baseline", name, kind or scan.get("scan_type") or DEEP), scan)
 
 
 def drop_baseline(name, kind):
-    try:
-        os.remove(_baseline_path(name, kind))
-    except OSError:
-        pass
+    store.db.delete(device_ids.document("baseline", name, kind))
 
 
 def _family(os_guess):

@@ -1,6 +1,6 @@
 """Times Quick (or Deep) scans of your lab devices to choose scanner.MAX_PARALLEL.
 
-    python benchmark.py                  uses the devices in devices.csv, Quick scans
+    python benchmark.py                  uses the devices in the app's list, Quick scans
     python benchmark.py deep             the same with Deep scans (much slower)
     python benchmark.py compare          Quick scan of 4.2.0, Quick scan now and UDP scan, one device at a time
 
@@ -11,7 +11,7 @@ Nothing is saved: the scan files go to a temporary folder that is deleted at the
 import os, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
-import monitor, parser, scanner
+import monitor, parser, scanner, store
 
 
 def timed_parallel(devices, kind, workers, nmap, tmp, admin):
@@ -65,11 +65,11 @@ def main():
     if not nmap:
         print("nmap is not installed. Install it from https://nmap.org/download first.")
         return
-    devices = monitor.load_devices(monitor.CSV_FILE) if os.path.exists(monitor.CSV_FILE) else []
+    devices = store.db.devices()
     if not devices:
-        print("No devices in devices.csv. Add them in the app first.")
+        print("There are no devices. Add them in the app first.")
         return
-    print(f"{kind} scan benchmark of {len(devices)} devices from devices.csv.")
+    print(f"{kind} scan benchmark of {len(devices)} devices.")
     if input("Only scan devices you own or have written permission to test. Continue? (yes/no) ").strip().lower() != "yes":
         return
     admin = scanner.is_admin()

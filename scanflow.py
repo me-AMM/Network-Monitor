@@ -3,24 +3,16 @@
 Each device keeps the latest result of each scan type:
 shared.STATE["scans"][name] = {"Quick": result or None, "Deep": result or None, "UDP": result or None}
 """
-import json, os
 from datetime import datetime, timedelta
 
-import device_ids, matching, monitor, scanner, rules, explain, parser, scan_incidents, shared
+import device_ids, matching, monitor, scanner, rules, explain, parser, scan_incidents, shared, store
 
-SCAN_DIR = os.path.join(monitor.DATA_DIR, "scans")
 QUICK, DEEP, UDP = KINDS = (scanner.QUICK, scanner.DEEP, scanner.UDP)
 REMEMBER = timedelta(hours=24)         # how long a recognised service is remembered when a later scan cannot recognise it
 
 
-def _latest_path(name, kind):
-    return device_ids.file_path(SCAN_DIR, "latest", name, kind)
-
-
 def _save(result):
-    os.makedirs(SCAN_DIR, exist_ok=True)
-    with open(_latest_path(result["name"], result["scan_type"]), "w", encoding="utf-8") as f:
-        json.dump(result, f)
+    store.db.put(device_ids.document("latest", result["name"], result["scan_type"]), result)
 
 
 def _remember_services(name, scan):
@@ -65,7 +57,7 @@ def build_result(name, ip, scan):
     return result
 
 
-def store(result):
+def remember(result):
     with shared.LOCK:
         shared.STATE["scans"].setdefault(result["name"], dict.fromkeys(KINDS))[result["scan_type"]] = result
 
@@ -73,14 +65,14 @@ def store(result):
 def run_scan(name, ip, kind=QUICK):
     scan = scanner.scan_device(ip, kind)
     with device_ids.LOCK:                      # the device list cannot change between this check and the saving
-        if not device_ids.is_current(SCAN_DIR, name, ip):
+        if not device_ids.is_current(name, ip):
             return {"name": name, "ip": ip, "scan_type": kind, "discarded": True}     # removed or new IP meanwhile
         result = build_result(name, ip, scan)
         try:
             _save(result)
         except OSError:
-            result["problem"] = result["problem"] or "Could not save the scan result in the scans folder."
-        store(result)
+            result["problem"] = result["problem"] or "Could not save the scan result. Check the free disk space."
+        remember(result)
     return result
 
 
@@ -140,18 +132,17 @@ def load_latest_all():
     """The saved results of every device in the list: {name: {"Quick": result or None, "Deep": result or None}}"""
     out = {}
     try:
-        entries = device_ids.load(SCAN_DIR)
+        entries = device_ids.load()
     except OSError:
         entries = {}
     for name, entry in entries.items():
         for kind in KINDS:
             try:
-                with open(_latest_path(name, kind), encoding="utf-8") as f:
-                    r = json.load(f)
+                r = store.db.get(device_ids.document("latest", name, kind))
                 r["scan_type"] = r["scan"]["scan_type"] = kind        # version 1 results have no scan type
                 r["scan"]["scanned_at"]                               # a result without a time cannot be used
                 r["ip"] = entry["ip"] or r["ip"]                      # after a confirmed move: the new address
                 out.setdefault(name, dict.fromkeys(KINDS))[kind] = r
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, KeyError, TypeError):
                 continue
     return out
