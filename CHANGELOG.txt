@@ -17,7 +17,8 @@ NOT RELEASED YET (changes after 4.3.0):
   first sign-in after the upgrade must be on the monitoring PC.
 - New: Telegram alerts, without IP and MAC addresses, and a heartbeat: a service outside warns you when this PC stops
   working. Both are off by default.
-- Removed: the built-in mail server, the mailbox page (port 1725) and its password. Saved emails stay on the disk.
+- Removed: the built-in mail server, the mailbox page (port 1725) and its password. Saved emails stay on the disk. If
+  its address was entered as your mail server, it is cleared and email alerts are off until you enter a real one.
 - The program is installed as a folder. The one-file version unpacked its libraries to a temporary folder at every start.
 - Settings can no longer be changed by editing settings.json. Use the Settings page.
 

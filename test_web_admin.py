@@ -196,6 +196,17 @@ class Admin(unittest.TestCase):
         self.assertIn("Saved.", self.post("/admin/settings", what="save", **dict(self.MAIL, smtp_user="", smtp_host="evil.example.net")))
         self.assertEqual((settings.load()["smtp_host"], settings.load()["smtp_password"]), ("evil.example.net", ""))
 
+    def test_the_address_of_the_removed_mailbox_is_forgotten(self):
+        mine = {"email_enabled": True, "smtp_user": "admin", "smtp_password": "old", "mail_from": "admin@noreply", "mail_to": "me@example.com"}
+        for host, port in (("127.0.0.1:1725", 587), ("localhost", 1725), ("127.0.0.1:2525", 587)):
+            store.db.put("settings", dict(mine, smtp_host=host, smtp_port=port))
+            cfg = settings.load()
+            self.assertEqual([cfg[k] for k in ("email_enabled", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "mail_from", "mail_to")],
+                             [False, "", 587, "", "", "", "me@example.com"], host)
+        for host, port in (("smtp.gmail.com", 587), ("127.0.0.1", 25), ("mail.example.com", 1725)):          # real ones stay
+            store.db.put("settings", dict(mine, smtp_host=host, smtp_port=port))
+            self.assertEqual((settings.load()["smtp_host"], settings.load()["smtp_password"]), (host, "old"))
+
     def test_only_listed_settings_can_change(self):
         token = engine_api.API.call({"do": "login", "args": {"user": "admin", "pw": "correct horse"}, "ip": "127.0.0.1"})["ok"]["token"]
         for values in ({"smtp_password": "x"}, {"batch": False}, {"web_port": True}, {"web_https": "no"}, {"made_up": 1}):

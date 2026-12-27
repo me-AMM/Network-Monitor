@@ -29,6 +29,15 @@ DEFAULTS = {
 SECRETS = ("smtp_password", "telegram_token", "heartbeat_url")      # never shown, never in the log
 
 
+def _forget_old_mailbox(data):
+    """Up to 4.3.0 the program had its own mail server (2525) and mailbox page (1725) on this PC. Some people entered them as their
+    mail server. They are gone, so nothing can be sent there."""
+    host, _, port = data["smtp_host"].strip().lower().partition(":")
+    if host in ("127.0.0.1", "localhost") and (port in ("1725", "2525") or data["smtp_port"] == 1725):
+        for key in ("email_enabled", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_password", "mail_from"):
+            data[key] = DEFAULTS[key]
+
+
 def load():
     data = dict(DEFAULTS)
     try:
@@ -39,6 +48,7 @@ def load():
                     data[key] = value
     except OSError:
         pass
+    _forget_old_mailbox(data)
     if not 1 <= data["smtp_port"] <= 65535:
         data["smtp_port"] = DEFAULTS["smtp_port"]
     if data["smtp_security"] not in ("starttls", "ssl", "none"):

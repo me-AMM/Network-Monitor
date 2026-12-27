@@ -202,10 +202,11 @@ autocomplete="new-password" placeholder="{{ 'Saved. Leave empty to keep it.' if 
 {% for value, name in options %}<option value="{{ value }}" {{ 'selected' if s[key]==value }}>{{ name }}</option>{% endfor %}</select>{% endmacro %}
 <h2>Settings</h2><p class="err">{{ error }}</p><p class="okmsg">{{ note }}</p>
 <form method="post" autocomplete="off">""" + TOKEN + """
-<div class="card wide"><h3>Email alerts</h3><p class="mu">One email for every new incident, and for a device that seems to have moved. Gmail and
-Outlook need an app password, not your normal password.</p>
+<div class="card wide"><h3>Email alerts</h3><p class="mu">One email for every new incident, and for a device that seems to have moved. They are sent
+through your own email account (Gmail, Outlook or another); this program has no mail server of its own. Not needed if you use Telegram.
+Gmail and Outlook need an app password, not your normal password.</p>
 {{ tick('email_enabled', 'Send email alerts') }}{{ tick('email_resolved', 'Also when an incident is resolved') }}
-{{ text('smtp_host', 'Mail server') }}{{ text('smtp_port', 'Port', 'number') }}
+{{ text('smtp_host', 'Mail server of your email provider, for example smtp.gmail.com') }}{{ text('smtp_port', 'Port', 'number') }}
 {{ choice('smtp_security', 'Security', [('starttls', 'STARTTLS (port 587)'), ('ssl', 'SSL (port 465)'), ('none', 'None')]) }}
 {{ text('smtp_user', 'User name') }}{{ secret('smtp_password', 'Password') }}
 {{ text('mail_from', 'From (can stay empty)') }}{{ text('mail_to', 'Send to (several with commas)') }}
