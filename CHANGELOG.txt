@@ -2,6 +2,15 @@ NETWORK MONITOR 4.3.0 - SECURITY FIX AND REAL DETECTION
 
 SECURITY: upgrade from any older version and set new passwords. See "Security" under Bug fixes.
 
+NOT RELEASED YET (changes after 4.3.0):
+
+- Fixed: a deep scan did not recognise some MQTT brokers (seen with Mosquitto) and closed the correct incident of
+  the quick scan, which then opened a new one.
+- All tests run with pytest, packages are pinned, and GitHub is set up to run the tests and a vulnerability check.
+- New: lab/ and docs/LAB_RESULTS.md, a measured comparison of the versions. The MIT license.
+
+IN 4.3.0:
+
 Real detection:
 
 - Scans look at every port that has a rule. The quick scan of 4.2.0 covered 31 of the 85 rules that open incidents and

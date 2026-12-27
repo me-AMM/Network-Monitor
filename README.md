@@ -16,7 +16,7 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
 - **Risk rules:** built-in rules plus your own in `data\my_rules.csv` (port, service, meaning, risk, action), kept apart so upgrades never touch yours, with validated upload, automatic backups, and restore.
 - **Moved-device detection:** finds a known MAC at a new IP and asks the admin to confirm (never changes the address automatically).
 - **Alerts:** email (SMTP, grouped to avoid floods), tray icon states, desktop popups.
-- **Built-in mail server and local mailbox:** starts with the app on `127.0.0.1:2525` and keeps every alert email (as `.eml` files in `data\mailbox\`); no mail account needed. Only the app can deliver to it (SMTP AUTH with a secret made at every start), it never relays, and other PCs cannot connect to it.
+- **Built-in mail server and local mailbox:** starts with the app on `127.0.0.1:2525` and keeps the newest 1,000 alert emails (as `.eml` files in `data\mailbox\`); no mail account needed. Only the app can deliver to it (SMTP AUTH with a secret made at every start), it never relays, and other PCs cannot connect to it.
 - **Mailbox page:** other devices read the alert emails in a browser at `https://<pc-ip>:1725`, a page separate from the monitoring website, with its own mailbox password (HTTPS only, lockout after 5 wrong passwords, 30-minute idle sign-out). The desktop window has a Mailbox window too.
 - **Interfaces:** desktop GUI (CustomTkinter), system tray, and an HTTPS web dashboard with viewer/admin roles; a server mode without a window (`python app.py --headless`).
 - **Security hardening (v4):**
@@ -25,7 +25,7 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
   - Secure, HttpOnly, SameSite cookies, with session timeouts
   - Two-step admin sign-in: after the password, a one-time 6-digit code is sent to the local mailbox (single use, 5 minutes, same address only, newest code only, lockout after 5 wrong tries)
   - CSV formula-injection protection
-  - Tamper-evident, HMAC-chained audit journal, with the key stored in the OS keyring
+  - Tamper-evident, HMAC-chained audit journal, with the key in Windows Credential Manager (or in an admin-only file when that cannot be used). It shows changes made outside the app; it cannot stop an administrator who has the key
 
 ## Install (end users)
 
@@ -39,7 +39,7 @@ It downloads `NetworkMonitor-Setup.exe` from the Release that `install.ps1` name
 
 Or download **`NetworkMonitor-Setup.exe`** from [Releases](https://github.com/me-AMM/Network-Monitor/releases) yourself:
 
-Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole app as one program (Python included), makes the shortcuts, opens the firewall ports and offers to install nmap from nmap.org. Everyone can read and run the program, but its data (settings, keys, passwords, incidents, mailbox) is in a `data` folder that only administrators can open. Then launch **Network Monitor**, open `https://localhost:1717`, set the admin password, and add your devices. Each admin sign-in on the web page then asks for a one-time code that arrives in the app's Mailbox. Set the mailbox password in Settings > Local mailbox so other devices can read the alert emails at `https://<pc-ip>:1725`.
+Run **`NetworkMonitor-Setup.exe`** and follow the wizard. It installs the whole app as one program (Python included), makes the shortcuts, opens the firewall ports for your local network (you can untick this) and offers to install nmap from nmap.org. Everyone can read and run the program, but its data (settings, keys, passwords, incidents, mailbox) is in a `data` folder that only administrators can open. Then launch **Network Monitor**, open `https://localhost:1717`, set the admin password, and add your devices. Each admin sign-in on the web page then asks for a one-time code that arrives in the app's Mailbox. Set the mailbox password in Settings > Local mailbox so other devices can read the alert emails at `https://<pc-ip>:1725`.
 
 ## Build it (developers)
 
@@ -74,10 +74,18 @@ py -3.13 -m venv .venv
 .venv\Scripts\python -m pytest
 ```
 
+## Lab results
+
+We measured the scans in an isolated lab of 16 containers with 13 risky services. The automatic scans of 4.2.0 found 3 of them, those of 4.3.0 found 11. The lab also showed a false alarm and a bug in the 4.3.0 deep scan. All results, also the bad ones, and what they do not prove are in [`docs/LAB_RESULTS.md`](docs/LAB_RESULTS.md).
+
 ## Tech
 
 Python, Nmap, Flask + Cheroot (HTTPS), aiosmtpd (built-in mail server), CustomTkinter, pystray, cryptography, keyring.
 
 ## Status
 
-Version 4. Personal project, developed as a hands-on cybersecurity learning project.
+Version 4. A hands-on cybersecurity learning project.
+
+## License
+
+[MIT](LICENSE). This covers our own code. The packages inside `NetworkMonitor.exe` keep their own licenses; most are MIT, BSD or Apache, and pystray is LGPL-3.0. Nmap is not included and has its own license.

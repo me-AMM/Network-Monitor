@@ -196,3 +196,72 @@ That means "open or blocked, I cannot tell". Counting it as open would raise fal
 
 **5. How do you know your CVE references are right?**
 Each was read in the CVE Program's own record, and the tests check versions just inside and just outside each range. We still write "possible", because a version number cannot show whether the repair was added separately.
+
+## Phase 3: proof
+
+### 1. One command runs every test (`conftest.py`, `pytest.ini`)
+
+Six of our test files were long scripts of their own. They are pytest tests now, so `python -m pytest` runs everything. We compared the label of every check before and after: all 259 are still there.
+
+`conftest.py` does two things. All data goes to a temporary folder, never to the real one. And every test file starts with an empty folder and fresh settings, so one file cannot spoil the next.
+
+### 2. Pinned packages (`requirements*.txt`)
+
+We write down which packages we want in the `.in` files. The `.txt` files are made from them and hold the exact version and the SHA-256 fingerprint of every file. If a file on the internet is changed later, the installation stops.
+
+`pip-audit` compares our versions with a public list of known vulnerabilities. It found one, in Pillow: CVE-2026-137940. It crashes programs that use a function called ImageMath on a crafted picture. We never use ImageMath and only open our own logo, and the repaired version was not published yet on 27 December 2026. So it is written down as an exception, with the reason, in `.github/workflows/tests.yml`.
+
+### 3. GitHub runs the tests (`.github/workflows/tests.yml`)
+
+Every push starts a fresh Windows PC at GitHub that runs all tests and the vulnerability check. nmap is not installed there, so the 6 tests that need it are shown as skipped. They run on our own PCs.
+
+### 4. The lab (`lab/`)
+
+The lab is 16 small containers: eight with risky services, seven that must stay quiet and one that is unclear. Their network has no way out, and nothing is opened on the PC.
+
+**How we keep it honest:**
+
+- `lab/expected.csv` says what should be found. It was committed before the first scan, so we could not fit it to the results.
+- Before measuring, `measure.py` reads from Linux itself which ports are really open in each container. It stops when that differs from the list.
+- Both versions use the same nmap 7.993 in the same lab, and take turns in going first.
+- Only the start of nmap is replaced: it runs inside the lab, because Windows cannot reach containers directly. The nmap options, the rules and the incidents are each version's own code.
+
+**What came out** (all numbers are in [`LAB_RESULTS.md`](LAB_RESULTS.md)): of 13 risky services, 4.2.0 found 3 by itself and 4.3.0 found 11. The lab also found a bug in 4.3.0 that no test had caught.
+
+### 5. The MQTT bug (`parser.py`)
+
+MQTT is a message service for smart devices. In a Deep scan, nmap runs a small script that asks the MQTT broker about itself, and writes the answer where the service name belongs: "mosquitto version 2.1.4" instead of "mqtt". Our rule did not know that name. So the Deep scan closed the correct incident, and the next Quick scan opened it again.
+
+Real service names have no spaces and do not start with a version number. When we see such text, we store it as the product and call the service "mqtt".
+
+### Known limits
+
+- The lab was made by the same people as the rules. It proves that these cases work, not that every network works.
+- Two of the 13 services are still missed: Redis on a port no scan looks at, and TFTP, which does not answer nmap.
+- A web page on port 9200 is still a false alarm, marked "not confirmed".
+- The GitHub workflow has been written but has not run yet: that needs a push. GitHub's PC has no nmap, so 6 tests are skipped there.
+- Pillow has a known vulnerability that does not affect us. Update it as soon as version 13.1.0 is out.
+
+### Check by hand
+
+1. Run `python -m pytest`: everything passes, and nothing is skipped on a PC with nmap.
+2. After the first push, open the *Actions* tab on GitHub: both jobs must be green.
+3. Start the lab and run `python lab/measure.py check`: it must say that the lab is closed off.
+4. Run `build.bat` once: it now installs the pinned packages.
+
+### Five questions an examiner may ask
+
+**1. You built the lab yourselves. Is that not cheating?**
+It limits what the result means, and we say so. But the list of expected results was committed before the first scan, the raw results are published, and the lab made us look bad twice: a bug in our own release and a false alarm.
+
+**2. Why did 4.2.0 find only 3 of 13?**
+It looked at the 200 most common ports, had no UDP scan, and judged by the port number alone. Seven services were on ports it did not scan or on UDP, and three were called a web page because of their port.
+
+**3. Why not scan all 65,535 ports, so nothing is missed?**
+Time. Every device would take much longer, above all the ones behind a firewall. We look at the ports with a rule and the common ones, and say openly what that misses.
+
+**4. How do you know the lab really runs what your list says?**
+We do not ask nmap, because nmap is what we test. The script reads the open ports from Linux inside each container and stops if one is missing or extra. That check found a mistake in the lab before the first scan.
+
+**5. Why pin packages, if new versions repair problems?**
+Pinning does not mean never updating. It means that an update is a decision: we change the list, run the tests, and everyone gets the same files. The audit tells us when an update is needed.

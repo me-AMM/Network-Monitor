@@ -71,8 +71,7 @@ UPGRADING FROM VERSION 4.2.0 OR OLDER
   new HTTPS certificate: everyone is signed out once, and browsers warn about the certificate again.
 - SET NEW PASSWORDS: admin, viewer and mailbox, and the email account if its password was saved in the app.
 - Copies you made yourself in the program folder under other names are not moved. Delete them.
-- To go back to 4.2.0: quit the app, copy everything from data\ into the program folder as administrator, and
-  run the 4.2.0 setup. Every Windows user can then read those files again.
+- Going back to 4.2.0 is not offered: its setup was withdrawn, because every Windows user could read the data.
 
 UPGRADING FROM VERSION 1
 - Close the old app. Copy these from the old folder into this one (the ones that exist):

@@ -1,0 +1,727 @@
+{
+ "kind": "Deep",
+ "seconds": 215.5,
+ "scans": [
+  {
+   "device": "old-router",
+   "status": "ok",
+   "seconds": 58.3,
+   "findings": [
+    {
+     "port": 21,
+     "protocol": "tcp",
+     "where": "Port 21",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as ftp (vsftpd 3.0.5).",
+     "references": [
+      {
+       "id": "T1040",
+       "text": "MITRE ATT&CK T1040, Network Sniffing",
+       "url": "https://attack.mitre.org/techniques/T1040/"
+      }
+     ],
+     "title": "FTP (file transfer)",
+     "meaning": "Old file transfer service that sends passwords without protection.",
+     "risk": "High",
+     "action": "Turn it off, or switch to SFTP, which is encrypted.",
+     "opens_incident": true,
+     "known": true
+    },
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "where": "Port 23",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as telnet.",
+     "references": [
+      {
+       "id": "T1021",
+       "text": "MITRE ATT&CK T1021, Remote Services",
+       "url": "https://attack.mitre.org/techniques/T1021/"
+      },
+      {
+       "id": "T1040",
+       "text": "MITRE ATT&CK T1040, Network Sniffing",
+       "url": "https://attack.mitre.org/techniques/T1040/"
+      }
+     ],
+     "title": "Telnet (remote login)",
+     "meaning": "Remote login that sends passwords without protection. Anyone on the network can read them.",
+     "risk": "High",
+     "action": "Turn Telnet off and use SSH instead.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 21,
+     "protocol": "tcp",
+     "service": "ftp",
+     "product": "vsftpd",
+     "version": "3.0.5",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:10:11"
+    },
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "service": "telnet",
+     "product": "",
+     "version": "",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:10:11"
+    }
+   ]
+  },
+  {
+   "device": "cache",
+   "status": "ok",
+   "seconds": 18.2,
+   "findings": [
+    {
+     "port": 6379,
+     "protocol": "tcp",
+     "where": "Port 6379",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as redis (Redis key-value store 8.0.2).",
+     "references": [],
+     "title": "Redis database",
+     "meaning": "Often runs with no password and can be taken over.",
+     "risk": "High",
+     "action": "Set a password and block outside access.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 6379,
+     "protocol": "tcp",
+     "service": "redis",
+     "product": "Redis key-value store",
+     "version": "8.0.2",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:09:31"
+    }
+   ]
+  },
+  {
+   "device": "memcached",
+   "status": "ok",
+   "seconds": 18.2,
+   "findings": [
+    {
+     "port": 11211,
+     "protocol": "tcp",
+     "where": "Port 11211",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as memcached (Memcached 1.6.47).",
+     "references": [
+      {
+       "id": "T1498.002",
+       "text": "MITRE ATT&CK T1498.002, Network Denial of Service: Reflection Amplification",
+       "url": "https://attack.mitre.org/techniques/T1498/002/"
+      }
+     ],
+     "title": "Memcached cache",
+     "meaning": "Has no password. It can leak data and be abused to flood other machines.",
+     "risk": "High",
+     "action": "Block outside access.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 11211,
+     "protocol": "tcp",
+     "service": "memcached",
+     "product": "Memcached",
+     "version": "1.6.47",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "uptime 2284 seconds",
+     "seen_at": "2026-12-27 21:09:31"
+    }
+   ]
+  },
+  {
+   "device": "iot",
+   "status": "ok",
+   "seconds": 25.3,
+   "findings": [
+    {
+     "port": 1883,
+     "protocol": "tcp",
+     "where": "Port 1883",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as mqtt (mosquitto version 2.1.4).",
+     "references": [],
+     "title": "MQTT (smart device messages)",
+     "meaning": "Message service for smart devices. Often runs without a password.",
+     "risk": "Medium",
+     "action": "Require a password or restrict access.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 1883,
+     "protocol": "tcp",
+     "service": "mqtt",
+     "product": "mosquitto version 2.1.4",
+     "version": "",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:09:38"
+    }
+   ]
+  },
+  {
+   "device": "backup",
+   "status": "ok",
+   "seconds": 12.3,
+   "findings": [
+    {
+     "port": 873,
+     "protocol": "tcp",
+     "where": "Port 873",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as rsync.",
+     "references": [],
+     "title": "rsync (file copy)",
+     "meaning": "File copy service that is sometimes open to everyone.",
+     "risk": "Medium",
+     "action": "Require a password or turn it off.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 873,
+     "protocol": "tcp",
+     "service": "rsync",
+     "product": "",
+     "version": "",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "protocol version 32",
+     "seen_at": "2026-12-27 21:09:25"
+    }
+   ]
+  },
+  {
+   "device": "switch",
+   "status": "ok",
+   "seconds": 2.6,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "odd-ports",
+   "status": "ok",
+   "seconds": 80.3,
+   "findings": [
+    {
+     "port": 8000,
+     "protocol": "tcp",
+     "where": "Port 8000",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as telnet.",
+     "references": [
+      {
+       "id": "T1021",
+       "text": "MITRE ATT&CK T1021, Remote Services",
+       "url": "https://attack.mitre.org/techniques/T1021/"
+      },
+      {
+       "id": "T1040",
+       "text": "MITRE ATT&CK T1040, Network Sniffing",
+       "url": "https://attack.mitre.org/techniques/T1040/"
+      }
+     ],
+     "title": "Telnet (remote login) on port 8000",
+     "meaning": "Remote login that sends passwords without protection. Anyone on the network can read them.",
+     "risk": "High",
+     "action": "Turn Telnet off and use SSH instead.",
+     "opens_incident": true,
+     "known": true
+    },
+    {
+     "port": 8081,
+     "protocol": "tcp",
+     "where": "Port 8081",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as redis (Redis key-value store).",
+     "references": [],
+     "title": "Redis database on port 8081",
+     "meaning": "Often runs with no password and can be taken over.",
+     "risk": "High",
+     "action": "Set a password and block outside access.",
+     "opens_incident": true,
+     "known": true
+    },
+    {
+     "port": 8888,
+     "protocol": "tcp",
+     "where": "Port 8888",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as ftp (vsftpd 3.0.5).",
+     "references": [
+      {
+       "id": "T1040",
+       "text": "MITRE ATT&CK T1040, Network Sniffing",
+       "url": "https://attack.mitre.org/techniques/T1040/"
+      }
+     ],
+     "title": "FTP (file transfer) on port 8888",
+     "meaning": "Old file transfer service that sends passwords without protection.",
+     "risk": "High",
+     "action": "Turn it off, or switch to SFTP, which is encrypted.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 8000,
+     "protocol": "tcp",
+     "service": "telnet",
+     "product": "",
+     "version": "",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:10:36"
+    },
+    {
+     "port": 8081,
+     "protocol": "tcp",
+     "service": "redis",
+     "product": "Redis key-value store",
+     "version": "",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:10:36"
+    },
+    {
+     "port": 8888,
+     "protocol": "tcp",
+     "service": "ftp",
+     "product": "vsftpd",
+     "version": "3.0.5",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:10:36"
+    }
+   ]
+  },
+  {
+   "device": "hidden",
+   "status": "ok",
+   "seconds": 2.3,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "old-web",
+   "status": "ok",
+   "seconds": 18.0,
+   "findings": [
+    {
+     "port": 80,
+     "protocol": "tcp",
+     "where": "Port 80",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as http (Apache httpd 2.4.49).",
+     "references": [
+      {
+       "id": "CVE-2021-41773",
+       "text": "Possible known weakness CVE-2021-41773: files outside the website can be read, and with CGI switched on commands can be run. The version number fits, which is not proof: it may already be repaired, because some systems repair a program without changing its version.",
+       "url": "https://www.cve.org/CVERecord?id=CVE-2021-41773"
+      },
+      {
+       "id": "CVE-2021-42013",
+       "text": "Possible known weakness CVE-2021-42013: files outside the website can be read, and with CGI switched on commands can be run. The version number fits, which is not proof: it may already be repaired, because some systems repair a program without changing its version.",
+       "url": "https://www.cve.org/CVERecord?id=CVE-2021-42013"
+      }
+     ],
+     "title": "Web page (unencrypted)",
+     "meaning": "The device has a web page that is not encrypted. Often its admin page.",
+     "risk": "Low",
+     "action": "Use the encrypted (HTTPS) page if one exists.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 80,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "Apache httpd",
+     "version": "2.4.49",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "(Unix)",
+     "seen_at": "2026-12-27 21:09:46"
+    }
+   ]
+  },
+  {
+   "device": "new-web",
+   "status": "ok",
+   "seconds": 18.1,
+   "findings": [
+    {
+     "port": 80,
+     "protocol": "tcp",
+     "where": "Port 80",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as http (Apache httpd 2.4.72).",
+     "references": [],
+     "title": "Web page (unencrypted)",
+     "meaning": "The device has a web page that is not encrypted. Often its admin page.",
+     "risk": "Low",
+     "action": "Use the encrypted (HTTPS) page if one exists.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 80,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "Apache httpd",
+     "version": "2.4.72",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "(Unix)",
+     "seen_at": "2026-12-27 21:09:49"
+    }
+   ]
+  },
+  {
+   "device": "web-on-23",
+   "status": "ok",
+   "seconds": 23.1,
+   "findings": [
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "where": "Port 23",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as http (nginx 1.30.9).",
+     "references": [],
+     "title": "Web page (unencrypted) on port 23",
+     "meaning": "The device has a web page that is not encrypted. Often its admin page.",
+     "risk": "Low",
+     "action": "Use the encrypted (HTTPS) page if one exists.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "nginx",
+     "version": "1.30.9",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:09:54"
+    }
+   ]
+  },
+  {
+   "device": "web-on-9200",
+   "status": "ok",
+   "seconds": 23.1,
+   "findings": [
+    {
+     "port": 9200,
+     "protocol": "tcp",
+     "where": "Port 9200",
+     "confidence": "Not confirmed",
+     "sure": "Not confirmed: http (nginx 1.30.9) answers on this port. That does not prove what it is used for.",
+     "references": [],
+     "title": "Normally Elasticsearch database, not confirmed",
+     "meaning": "Often open without a password and can leak all its data.",
+     "risk": "High",
+     "action": "Block outside access and turn on a password.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 9200,
+     "protocol": "tcp",
+     "service": "http",
+     "product": "nginx",
+     "version": "1.30.9",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "",
+     "seen_at": "2026-12-27 21:10:01"
+    }
+   ]
+  },
+  {
+   "device": "ssh",
+   "status": "ok",
+   "seconds": 12.2,
+   "findings": [
+    {
+     "port": 22,
+     "protocol": "tcp",
+     "where": "Port 22",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as ssh (OpenSSH 10.0p2 Debian 7+deb13u4).",
+     "references": [],
+     "title": "SSH (secure remote login)",
+     "meaning": "Encrypted remote login. Normal on servers and network equipment.",
+     "risk": "Low",
+     "action": "Make sure it needs a strong password or key.",
+     "opens_incident": false,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 22,
+     "protocol": "tcp",
+     "service": "ssh",
+     "product": "OpenSSH",
+     "version": "10.0p2 Debian 7+deb13u4",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "protocol 2.0",
+     "seen_at": "2026-12-27 21:09:58"
+    }
+   ]
+  },
+  {
+   "device": "closed",
+   "status": "ok",
+   "seconds": 2.4,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "firewalled",
+   "status": "ok",
+   "seconds": 25.3,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "silent-23",
+   "status": "ok",
+   "seconds": 174.2,
+   "findings": [
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "where": "Port 23",
+     "confidence": "Not confirmed",
+     "sure": "Not confirmed: the port is open, but the service did not say what it is.",
+     "references": [],
+     "title": "Normally Telnet (remote login), not confirmed",
+     "meaning": "Remote login that sends passwords without protection. Anyone on the network can read them.",
+     "risk": "High",
+     "action": "Turn Telnet off and use SSH instead.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 23,
+     "protocol": "tcp",
+     "service": "telnet",
+     "product": "",
+     "version": "",
+     "method": "table",
+     "tunnel": "",
+     "extra": ""
+    }
+   ]
+  }
+ ],
+ "open": [
+  {
+   "incident_id": "INC-20261227210306593930",
+   "device_name": "backup",
+   "ip_address": "172.30.76.15",
+   "incident_type": "Risky service open (port 873)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:06",
+   "resolved_at": "",
+   "details": "rsync (file copy): File copy service that is sometimes open to everyone. How to fix it: Require a password or turn it off. How sure: Confirmed: the service answered as rsync.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210312576848",
+   "device_name": "cache",
+   "ip_address": "172.30.76.12",
+   "incident_type": "Risky service open (port 6379)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:12",
+   "resolved_at": "",
+   "details": "Redis database: Often runs with no password and can be taken over. How to fix it: Set a password and block outside access. How sure: Confirmed: the service answered as redis (Redis key-value store 8.0.2).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210312612308",
+   "device_name": "iot",
+   "ip_address": "172.30.76.14",
+   "incident_type": "Risky service open (port 1883)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:12",
+   "resolved_at": "",
+   "details": "MQTT (smart device messages): Message service for smart devices. Often runs without a password. How to fix it: Require a password or restrict access. How sure: Confirmed: the service answered as mqtt.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210312619742",
+   "device_name": "memcached",
+   "ip_address": "172.30.76.13",
+   "incident_type": "Risky service open (port 11211)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:12",
+   "resolved_at": "",
+   "details": "Memcached cache: Has no password. It can leak data and be abused to flood other machines. How to fix it: Block outside access. How sure: Confirmed: the service answered as memcached (Memcached 1.6.47).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210324297094",
+   "device_name": "web-on-9200",
+   "ip_address": "172.30.76.34",
+   "incident_type": "Risky service open (port 9200)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:24",
+   "resolved_at": "",
+   "details": "Normally Elasticsearch database, not confirmed: Often open without a password and can leak all its data. How to fix it: Block outside access and turn on a password. How sure: Not confirmed: http (nginx 1.30.9) answers on this port. That does not prove what it is used for.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210350797304",
+   "device_name": "silent-23",
+   "ip_address": "172.30.76.38",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:50",
+   "resolved_at": "",
+   "details": "Normally Telnet (remote login), not confirmed: Remote login that sends passwords without protection. Anyone on the network can read them. How to fix it: Turn Telnet off and use SSH instead. How sure: Not confirmed: the port is open, but the service did not say what it is.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210352611221",
+   "device_name": "old-router",
+   "ip_address": "172.30.76.11",
+   "incident_type": "Risky service open (port 21)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:52",
+   "resolved_at": "",
+   "details": "FTP (file transfer): Old file transfer service that sends passwords without protection. How to fix it: Turn it off, or switch to SFTP, which is encrypted. How sure: Confirmed: the service answered as ftp (vsftpd 3.0.5).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210352612270",
+   "device_name": "old-router",
+   "ip_address": "172.30.76.11",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:52",
+   "resolved_at": "",
+   "details": "Telnet (remote login): Remote login that sends passwords without protection. Anyone on the network can read them. How to fix it: Turn Telnet off and use SSH instead. How sure: Confirmed: the service answered as telnet.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210353216809",
+   "device_name": "odd-ports",
+   "ip_address": "172.30.76.21",
+   "incident_type": "Risky service open (port 8000)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:53",
+   "resolved_at": "",
+   "details": "Telnet (remote login) on port 8000: Remote login that sends passwords without protection. Anyone on the network can read them. How to fix it: Turn Telnet off and use SSH instead. How sure: Confirmed: the service answered as telnet.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210353217896",
+   "device_name": "odd-ports",
+   "ip_address": "172.30.76.21",
+   "incident_type": "Risky service open (port 8081)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:53",
+   "resolved_at": "",
+   "details": "Redis database on port 8081: Often runs with no password and can be taken over. How to fix it: Set a password and block outside access. How sure: Confirmed: the service answered as redis (Redis key-value store).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210353218934",
+   "device_name": "odd-ports",
+   "ip_address": "172.30.76.21",
+   "incident_type": "Risky service open (port 8888)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:53",
+   "resolved_at": "",
+   "details": "FTP (file transfer) on port 8888: Old file transfer service that sends passwords without protection. How to fix it: Turn it off, or switch to SFTP, which is encrypted. How sure: Confirmed: the service answered as ftp (vsftpd 3.0.5).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210356241713",
+   "device_name": "switch",
+   "ip_address": "172.30.76.16",
+   "incident_type": "Risky service open (UDP port 161)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:56",
+   "resolved_at": "",
+   "details": "SNMP (device management): Lets tools read device information. Often left on a default password. How to fix it: Change the community string or turn it off. How sure: Confirmed: the service answered as snmp (SNMPv1 server). It accepts the well-known default password 'public'.",
+   "found_by": "UDP"
+  },
+  {
+   "incident_id": "INC-20261227210421275722",
+   "device_name": "memcached",
+   "ip_address": "172.30.76.13",
+   "incident_type": "Risky service open (UDP port 11211)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:04:21",
+   "resolved_at": "",
+   "details": "Normally Memcached cache, not confirmed: Has no password. It can leak data and be abused to flood other machines. How to fix it: Block outside access. How sure: Not confirmed: the port is open, but the service did not say what it is.",
+   "found_by": "UDP"
+  }
+ ],
+ "opened": [],
+ "closed": []
+}

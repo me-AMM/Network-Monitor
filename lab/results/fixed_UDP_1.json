@@ -1,0 +1,345 @@
+{
+ "kind": "UDP",
+ "seconds": 27.6,
+ "scans": [
+  {
+   "device": "old-router",
+   "status": "ok",
+   "seconds": 2.2,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "cache",
+   "status": "ok",
+   "seconds": 2.0,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "memcached",
+   "status": "ok",
+   "seconds": 27.6,
+   "findings": [
+    {
+     "port": 11211,
+     "protocol": "udp",
+     "where": "UDP port 11211",
+     "confidence": "Not confirmed",
+     "sure": "Not confirmed: the port is open, but the service did not say what it is.",
+     "references": [],
+     "title": "Normally Memcached cache, not confirmed",
+     "meaning": "Has no password. It can leak data and be abused to flood other machines.",
+     "risk": "High",
+     "action": "Block outside access.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 11211,
+     "protocol": "udp",
+     "service": "memcache",
+     "product": "",
+     "version": "",
+     "method": "table",
+     "tunnel": "",
+     "extra": ""
+    }
+   ]
+  },
+  {
+   "device": "iot",
+   "status": "ok",
+   "seconds": 2.0,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "backup",
+   "status": "ok",
+   "seconds": 2.2,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "switch",
+   "status": "ok",
+   "seconds": 2.6,
+   "findings": [
+    {
+     "port": 161,
+     "protocol": "udp",
+     "where": "UDP port 161",
+     "confidence": "Confirmed",
+     "sure": "Confirmed: the service answered as snmp (SNMPv1 server). It accepts the well-known default password 'public'.",
+     "references": [
+      {
+       "id": "T1602.001",
+       "text": "MITRE ATT&CK T1602.001, Data from Configuration Repository: SNMP (MIB Dump)",
+       "url": "https://attack.mitre.org/techniques/T1602/001/"
+      },
+      {
+       "id": "T1602.002",
+       "text": "MITRE ATT&CK T1602.002, Data from Configuration Repository: Network Device Configuration Dump",
+       "url": "https://attack.mitre.org/techniques/T1602/002/"
+      }
+     ],
+     "title": "SNMP (device management)",
+     "meaning": "Lets tools read device information. Often left on a default password.",
+     "risk": "Medium",
+     "action": "Change the community string or turn it off.",
+     "opens_incident": true,
+     "known": true
+    }
+   ],
+   "ports": [
+    {
+     "port": 161,
+     "protocol": "udp",
+     "service": "snmp",
+     "product": "SNMPv1 server",
+     "version": "",
+     "method": "probed",
+     "tunnel": "",
+     "extra": "public",
+     "seen_at": "2026-12-27 21:03:55"
+    }
+   ]
+  },
+  {
+   "device": "odd-ports",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "hidden",
+   "status": "ok",
+   "seconds": 2.2,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "old-web",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "new-web",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "web-on-23",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "web-on-9200",
+   "status": "ok",
+   "seconds": 1.9,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "ssh",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "closed",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "firewalled",
+   "status": "ok",
+   "seconds": 2.1,
+   "findings": [],
+   "ports": []
+  },
+  {
+   "device": "silent-23",
+   "status": "ok",
+   "seconds": 1.9,
+   "findings": [],
+   "ports": []
+  }
+ ],
+ "open": [
+  {
+   "incident_id": "INC-20261227210306593930",
+   "device_name": "backup",
+   "ip_address": "172.30.76.15",
+   "incident_type": "Risky service open (port 873)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:06",
+   "resolved_at": "",
+   "details": "rsync (file copy): File copy service that is sometimes open to everyone. How to fix it: Require a password or turn it off. How sure: Confirmed: the service answered as rsync.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210312576848",
+   "device_name": "cache",
+   "ip_address": "172.30.76.12",
+   "incident_type": "Risky service open (port 6379)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:12",
+   "resolved_at": "",
+   "details": "Redis database: Often runs with no password and can be taken over. How to fix it: Set a password and block outside access. How sure: Confirmed: the service answered as redis (Redis key-value store 8.0.2).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210312612308",
+   "device_name": "iot",
+   "ip_address": "172.30.76.14",
+   "incident_type": "Risky service open (port 1883)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:12",
+   "resolved_at": "",
+   "details": "MQTT (smart device messages): Message service for smart devices. Often runs without a password. How to fix it: Require a password or restrict access. How sure: Confirmed: the service answered as mqtt.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210312619742",
+   "device_name": "memcached",
+   "ip_address": "172.30.76.13",
+   "incident_type": "Risky service open (port 11211)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:12",
+   "resolved_at": "",
+   "details": "Memcached cache: Has no password. It can leak data and be abused to flood other machines. How to fix it: Block outside access. How sure: Confirmed: the service answered as memcached (Memcached 1.6.47).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210324297094",
+   "device_name": "web-on-9200",
+   "ip_address": "172.30.76.34",
+   "incident_type": "Risky service open (port 9200)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:24",
+   "resolved_at": "",
+   "details": "Normally Elasticsearch database, not confirmed: Often open without a password and can leak all its data. How to fix it: Block outside access and turn on a password. How sure: Not confirmed: http (nginx 1.30.9) answers on this port. That does not prove what it is used for.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210350797304",
+   "device_name": "silent-23",
+   "ip_address": "172.30.76.38",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:50",
+   "resolved_at": "",
+   "details": "Normally Telnet (remote login), not confirmed: Remote login that sends passwords without protection. Anyone on the network can read them. How to fix it: Turn Telnet off and use SSH instead. How sure: Not confirmed: the port is open, but the service did not say what it is.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210352611221",
+   "device_name": "old-router",
+   "ip_address": "172.30.76.11",
+   "incident_type": "Risky service open (port 21)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:52",
+   "resolved_at": "",
+   "details": "FTP (file transfer): Old file transfer service that sends passwords without protection. How to fix it: Turn it off, or switch to SFTP, which is encrypted. How sure: Confirmed: the service answered as ftp (vsftpd 3.0.5).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210352612270",
+   "device_name": "old-router",
+   "ip_address": "172.30.76.11",
+   "incident_type": "Risky service open (port 23)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:52",
+   "resolved_at": "",
+   "details": "Telnet (remote login): Remote login that sends passwords without protection. Anyone on the network can read them. How to fix it: Turn Telnet off and use SSH instead. How sure: Confirmed: the service answered as telnet.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210353216809",
+   "device_name": "odd-ports",
+   "ip_address": "172.30.76.21",
+   "incident_type": "Risky service open (port 8000)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:53",
+   "resolved_at": "",
+   "details": "Telnet (remote login) on port 8000: Remote login that sends passwords without protection. Anyone on the network can read them. How to fix it: Turn Telnet off and use SSH instead. How sure: Confirmed: the service answered as telnet.",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210353217896",
+   "device_name": "odd-ports",
+   "ip_address": "172.30.76.21",
+   "incident_type": "Risky service open (port 8081)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:53",
+   "resolved_at": "",
+   "details": "Redis database on port 8081: Often runs with no password and can be taken over. How to fix it: Set a password and block outside access. How sure: Confirmed: the service answered as redis (Redis key-value store).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210353218934",
+   "device_name": "odd-ports",
+   "ip_address": "172.30.76.21",
+   "incident_type": "Risky service open (port 8888)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:53",
+   "resolved_at": "",
+   "details": "FTP (file transfer) on port 8888: Old file transfer service that sends passwords without protection. How to fix it: Turn it off, or switch to SFTP, which is encrypted. How sure: Confirmed: the service answered as ftp (vsftpd 3.0.5).",
+   "found_by": "Quick"
+  },
+  {
+   "incident_id": "INC-20261227210356241713",
+   "device_name": "switch",
+   "ip_address": "172.30.76.16",
+   "incident_type": "Risky service open (UDP port 161)",
+   "severity": "Medium",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:03:56",
+   "resolved_at": "",
+   "details": "SNMP (device management): Lets tools read device information. Often left on a default password. How to fix it: Change the community string or turn it off. How sure: Confirmed: the service answered as snmp (SNMPv1 server). It accepts the well-known default password 'public'.",
+   "found_by": "UDP"
+  },
+  {
+   "incident_id": "INC-20261227210421275722",
+   "device_name": "memcached",
+   "ip_address": "172.30.76.13",
+   "incident_type": "Risky service open (UDP port 11211)",
+   "severity": "High",
+   "status": "Open",
+   "detected_at": "2026-12-27 21:04:21",
+   "resolved_at": "",
+   "details": "Normally Memcached cache, not confirmed: Has no password. It can leak data and be abused to flood other machines. How to fix it: Block outside access. How sure: Not confirmed: the port is open, but the service did not say what it is.",
+   "found_by": "UDP"
+  }
+ ],
+ "opened": [
+  "INC-20261227210356241713",
+  "INC-20261227210421275722"
+ ],
+ "closed": []
+}
