@@ -1,6 +1,6 @@
 """The monitor without a window: pings, scans, incidents, email alerts, the web page and its commands.
 
-The desktop window (gui.py) and the server mode (python app.py --headless) both use one Service.
+The Windows service (winservice.py), the window (gui.py) and the server mode (python app.py --headless) all use one Service.
 Everything that happens is handed to the listeners on the caller's thread when pump() runs:
     fn(kind, *data)   kind is one of
     "rows"        [names]          devices whose row changed (status, incidents, scan)
@@ -12,9 +12,9 @@ Everything that happens is handed to the listeners on the caller's thread when p
     "new"         [(event, row)]   incidents just opened or resolved (for the tray message)
     "status"      name, ip, before, after     a device's ping status changed
 """
-import collections, csv, os, queue, subprocess, threading, time
+import collections, os, queue, subprocess, threading, time
 
-import csv_safe, device_ids, devices_io, discovery, engine_api, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
+import device_ids, devices_io, discovery, engine_api, events, local_mail, mailer, monitor, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
 
 try:
@@ -352,7 +352,7 @@ class Service:
         if result.get("scan_type") == DEEP and name in self.deep_running:
             self.deep_running.discard(name)
             if not self.deep_running:
-                self._alert("Deep scan finished. Choose Scan results to see what was found.", 12, error=False)
+                self._alert("Deep scan finished. Scan details shows what was found.", 12, error=False)
             else:
                 self._alert(f"Deep scan: {name} done, {plural(len(self.deep_running), 'device')} to go.", 8, error=False)
 
@@ -528,7 +528,7 @@ class Service:
         self._emit("moves")
         self._alert(f"{name} may have moved to {new_ip}. Please confirm.", 20)
         self.mailer.notify(f"MOVED?  {name} stopped answering at {old_ip}, but the same network card (MAC {mac}) "
-                           f"now answers at {new_ip}. Confirm or refuse it in the app or on the web page.")
+                           f"now answers at {new_ip}. Confirm or refuse it on the web page.")
 
     def answer_move(self, confirm, name, new_ip, who=None):
         who = who or events.desktop_actor()
@@ -573,15 +573,3 @@ class Service:
         self._emit("devices")
         self._emit("moves")
         self._alert(f"{name} now uses {new_ip} (confirmed by {who}).", 8, error=False)
-
-    # ---- export
-    def export_csv(self, path):
-        """Writes all incidents (archived ones too) to path. Returns how many. Raises OSError."""
-        rows = monitor.get_all_incidents()
-        with open(path, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=monitor.FIELDS)
-            writer.writeheader()
-            for r in rows:          # a leading = + - @ (or tab) would run as a formula in Excel
-                writer.writerow({k: csv_safe.csv_safe(v) for k, v in r.items()})
-        events.audit("EXPORT_CSV", events.desktop_actor(), "desktop", rows=len(rows), file=os.path.basename(path))
-        return len(rows)

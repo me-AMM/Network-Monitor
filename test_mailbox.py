@@ -263,7 +263,7 @@ def test_admin_sign_in_code(check, website):
     check("the app keeps only a hash of the code (the code itself is only in the email)",
           code not in json.dumps(engine_api.API.codes) and len(engine_api.API.codes) == 1)
     page_html = site_get(w, "/login/code").get_data(as_text=True)
-    check("the code page says where to read the code", "Enter the sign-in code" in page_html and "Mailbox window" in page_html)
+    check("the code page says where to read the code", "Enter the sign-in code" in page_html and "mailbox" in page_html)
     r = site_post(w, "/login/code", {"code": "000000" if code != "000000" else "111111"})
     check("a wrong code is refused and the admin is still not signed in", "Wrong code." in r.get_data(as_text=True)
           and site_get(w, "/admin/devices").status_code == 302 and audited("LOGIN_CODE_FAILED"))
@@ -424,8 +424,8 @@ def test_tray_open_mailbox(check):
     tray.pystray = _real
     box_item = next((i for i in menu if i.text == "Open mailbox"), None)
     order = [i.text for i in menu if isinstance(i.text, str)]
-    check("the tray has Open mailbox right after Open web page",
-          box_item is not None and order.index("Open mailbox") == order.index("Open web page") + 1)
+    check("the tray opens the web page first and has Open mailbox",
+          box_item is not None and order[0] == "Open web page")
     box_item.action()
     enabled_on = box_item.enabled(None)
     box_on[0] = False

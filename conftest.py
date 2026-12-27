@@ -4,6 +4,7 @@
 2. Each file starts clean: an empty data folder, and the program's settings as they were before the first test.
 """
 import os
+import subprocess
 import sys
 
 import pytest
@@ -37,6 +38,22 @@ def _put_back():
                 value.update(content)
             if k != "app.config":
                 setattr(module, k, value)
+
+
+@pytest.fixture(autouse=True)
+def no_real_browser(monkeypatch):
+    """No test may open a page or a folder on the developer's screen."""
+    def refuse(path, *_):
+        raise AssertionError(f"a test tried to open {path}")
+    monkeypatch.setattr(os, "startfile", refuse, raising=False)
+    real = subprocess.Popen
+
+    class Popen(real):
+        def __init__(self, args, *more, **options):
+            if "explorer" in str(args if isinstance(args, str) else args[0]).lower():
+                refuse(args)
+            super().__init__(args, *more, **options)
+    monkeypatch.setattr(subprocess, "Popen", Popen)
 
 
 @pytest.fixture(autouse=True, scope="module")

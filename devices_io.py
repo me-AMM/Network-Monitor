@@ -1,4 +1,4 @@
-"""Upload and empty the device list (desktop window only).
+"""Upload and empty the device list (for the web page).
 
 Upload REPLACES the device list with a checked CSV file (first line: device_name,ip_address).
 Empty clears it. Both save a copy of the current list first (backups\\devices, newest 20 kept),

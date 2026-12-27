@@ -151,9 +151,16 @@ class Api:
         with self.lock:
             if users.has_admin() or caller.ip not in LOOPBACK:
                 raise Refused("login")
+            self.first_admin(pw, "web:setup", caller.source)
+
+    def first_admin(self, pw, who, source):
+        """Also for the window (gui.py), which is not on the list for the web page."""
+        with self.lock:
+            if users.has_admin():
+                raise Problem("There is an admin password already.")
             self._good_password(pw)
             users.save("admin", pw, "admin")
-        events.audit("USER_ADDED", "web:setup", caller.source, target="admin", role="admin")
+        events.audit("USER_ADDED", who or events.desktop_actor(), source, target="admin", role="admin")
 
     @staticmethod
     def _good_password(pw):
@@ -186,7 +193,7 @@ class Api:
         if found["role"] == "admin" and not caller.secure:
             self.fails.pop(caller.ip, None)
             events.audit("LOGIN_REFUSED", f"web:{user}", caller.source, result="refused", reason="admin sign-in over plain HTTP")
-            raise Problem("Admin sign-in needs HTTPS. Use the desktop app, or turn on HTTPS in Settings. "
+            raise Problem("Admin sign-in needs HTTPS. Use the https:// address, or sign in on the monitoring PC itself. "
                           "If you typed the admin password on this page, change it.")
         if found["role"] == "admin" and self.login_code:
             return self._send_code(caller, user, found)
@@ -219,7 +226,7 @@ class Api:
         def refuse(problem):
             events.audit("LOGIN_REFUSED", f"web:{name}", caller.source, result="refused", reason=f"sign-in code not sent: {problem}")
             raise Problem(f"Admin sign-in needs a one-time code, but it could not be sent: {problem}. "
-                          "Use the desktop app, or switch on the local mailbox (Settings > Local mailbox).")
+                          "The local mailbox must be on.")
         if not local_mail.running():
             refuse(local_mail.STATE["error"] or "the local mailbox is not running")
         now, code, cid = time.time(), f"{secrets.randbelow(10 ** 6):06d}", secrets.token_urlsafe(16)

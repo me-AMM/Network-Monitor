@@ -14,10 +14,10 @@ good = dict(settings.DEFAULTS, email_enabled=True, smtp_host="smtp.example.com",
 def test_settings(check):
     cfg = settings.load()
     check("no saved settings gives the defaults", cfg == settings.DEFAULTS)
-    store.db.put("settings", {"smtp_port": 99999, "smtp_security": "magic", "email_enabled": "yes", "theme": "light", "junk": 1})
+    store.db.put("settings", {"smtp_port": 99999, "smtp_security": "magic", "email_enabled": "yes", "mail_to": "a@b.example", "junk": 1})
     cfg = settings.load()
     check("bad values are replaced, unknown keys ignored", cfg["smtp_port"] == 587 and cfg["smtp_security"] == "starttls"
-          and cfg["email_enabled"] is False and cfg["theme"] == "light" and "junk" not in cfg)
+          and cfg["email_enabled"] is False and cfg["mail_to"] == "a@b.example" and "junk" not in cfg)
     cfg.update(email_enabled=True, smtp_host="mail.example.com", mail_to="a@example.com")
     settings.save(cfg)
     check("settings are saved and read back", settings.load()["smtp_host"] == "mail.example.com")
@@ -152,8 +152,8 @@ def test_service_without_a_window(check):
     check("a new incident reaches the window (tray message) and the email queue",
           any(e[0] == "new" and e[1][0][0] == "opened" for e in events)
           and any("No ping response" in t for _, t in list(mail_items.queue)))
-    out = os.path.join(tmp, "export.csv")
-    check("export works without a window", svc.export_csv(out) >= 1 and open(out, encoding="utf-8-sig").readline().startswith("incident_id"))
+    answer = engine_api.local({"do": "export_incidents", **admin})
+    check("export works without a window", answer["ok"].startswith("incident_id") and "cam1" in answer["ok"])
 
 
 def test_tray(check):

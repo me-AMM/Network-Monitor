@@ -1,6 +1,6 @@
 """System tray icon (needs:  pip install pystray pillow - build.bat does this).
 
-Menu: Open window, Open web page, Open mailbox, Pause / Resume, Quit.
+Menu: Open web page, Open mailbox, Status window, Pause / Resume, Quit.
 The icon (an eye watching the network) uses the purple brand, with an orange badge while there is an open incident.
 
 pystray calls the menu functions from its own thread, so they only hand a command to the window
@@ -61,8 +61,8 @@ class Tray:
     def _menu(self):
         item = pystray.MenuItem
         return pystray.Menu(
-            item("Open window", lambda: self.on_command("open"), default=True),
-            item("Open web page", lambda: self.on_command("web"), enabled=lambda _: bool(self.web_running())),
+            item("Open web page", lambda: self.on_command("web"), default=True),      # opens the window when the page is off
+            item("Status window", lambda: self.on_command("open")),
             item("Open mailbox", lambda: self.on_command("mailbox"), enabled=lambda _: bool(self.mailbox_running())),
             item(lambda _: "Resume monitoring" if self.is_paused() else "Pause monitoring", lambda: self.on_command("pause")),
             pystray.Menu.SEPARATOR,

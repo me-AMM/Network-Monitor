@@ -1,6 +1,7 @@
 """Network Monitor, Project 76 (version 4). Runs on Windows only.
 
-Desktop window:        python app.py              (or start.bat, or the "Network Monitor" desktop shortcut)
+Desktop window:        python app.py              (or start.bat, or the "Network Monitor" desktop shortcut):
+                       first-time setup, then the web page and a tray icon
 Start in the tray:     python app.py --tray       (the window stays hidden until you open it from the tray icon)
 Without a window:      python app.py --headless   (pings, quick scans and the web page only)
 Test the email:        python app.py --test-email
@@ -122,10 +123,12 @@ def service_is_running():
 
 def already_running_message(headless):
     if service_is_running():
-        text = ("Network Monitor already runs as a Windows service. Use its web page: "
-                f"https://localhost:{settings.load()['web_port']}\n\nThe window cannot open at the same time. To use it, stop the "
-                "service \"Network Monitor\" in services.msc, and start the service again afterwards.")
-        say(text) if headless else show_message(text)
+        cfg = settings.load()                       # everything is on the web page, so open that instead of the window
+        url = f"{'https' if cfg['web_https'] else 'http'}://localhost:{cfg['web_port']}"
+        text = f"Network Monitor already runs as a Windows service. Its web page: {url}"
+        import service
+        if headless or not service.open_path(url):
+            say(text) if headless else show_message(text)
     elif headless:
         say("Network Monitor is already running for this folder. Stop that copy first.")
     else:
@@ -325,7 +328,7 @@ def run_headless(svc, allow_scans):
     if not svc.has_consent():
         say("  Scans:          OFF until you allow them. Restart with --allow-scans (only for devices you own or may test).")
     else:
-        say("  Scans:          quick scan of each device every 30 minutes, UDP scan once a day (deep scans are started from the desktop window)")
+        say("  Scans:          quick scan of each device every 30 minutes, UDP scan once a day (deep scans are started on the web page)")
     if svc.cfg["email_enabled"]:
         problem = mailer.problem_with(svc.cfg)
         say(f"  Email alerts:   to {svc.cfg['mail_to']}" if not problem else f"  Email alerts:   ON, but {problem}")

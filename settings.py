@@ -2,9 +2,6 @@
 import store
 
 DEFAULTS = {
-    "theme": "dark",                # dark or light
-    # ---- running in the background
-    "close_to_tray": True,          # the close button hides the window, monitoring keeps running
     "tray_popups": True,            # a short message next to the tray icon for every new incident
     # ---- email alerts (sent for every new incident and for a device that seems to have moved)
     "email_enabled": False,
@@ -44,8 +41,6 @@ def load():
         data["smtp_port"] = DEFAULTS["smtp_port"]
     if data["smtp_security"] not in ("starttls", "ssl", "none"):
         data["smtp_security"] = "starttls"
-    if data["theme"] not in ("dark", "light"):
-        data["theme"] = "dark"
     if not 1024 <= data["web_port"] <= 65535:
         data["web_port"] = DEFAULTS["web_port"]
     if data["web_bind"] not in ("all", "local"):

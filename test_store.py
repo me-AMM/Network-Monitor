@@ -197,7 +197,7 @@ class Import(unittest.TestCase):
             f.write("device_name,ip_address\ncam 1,10.0.0.1\nrouter,10.0.0.254\n")
         self.rows("incident_reports.csv", INCIDENTS)
         self.rows("incident_archive.csv", [OLD])
-        self.json("settings.json", {"theme": "light", "web_port": 1800})
+        self.json("settings.json", {"theme": "light", "mail_to": "a@b.example", "web_port": 1800})
         self.json("users.json", {"admin": {"hash": "x", "role": "admin", "ver": 3}})
         self.json("scans/device_ids.json", {"cam 1": {"id": "aa11", "ip": "10.0.0.1"}, "router": {"id": "bb22", "ip": "10.0.0.254"}})
         self.json("scans/baseline_aa11_quick.json", {"ip": "10.0.0.1", "ports": []})
@@ -210,7 +210,7 @@ class Import(unittest.TestCase):
     def assert_everything_is_there(self):
         self.assertEqual(store.db.devices(), [("cam 1", "10.0.0.1"), ("router", "10.0.0.254")])
         self.assertEqual(monitor.get_all_incidents(), [OLD] + INCIDENTS)
-        self.assertEqual((settings.load()["theme"], settings.load()["web_port"]), ("light", 1800))
+        self.assertEqual((settings.load()["mail_to"], settings.load()["web_port"]), ("a@b.example", 1800))
         self.assertEqual(users.load()["admin"]["ver"], 3)
         self.assertEqual(scan_incidents.load_baseline("cam 1", "Quick")["ip"], "10.0.0.1")
 

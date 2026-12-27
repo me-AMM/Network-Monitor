@@ -62,8 +62,8 @@ def refused(e):
     if why == "admin":
         return "Admin access only.", 403
     if why == "https":
-        return ("Admin pages need HTTPS. Use the desktop app, or turn on HTTPS in Settings "
-                "(Settings > Web page) and open the https:// address."), 403
+        return ("Admin pages need HTTPS. Open the https:// address, or use the web page on the monitoring PC itself "
+                "(there you can turn HTTPS on in Settings)."), 403
     if session.pop("token", None):                       # without a token, a sign-in that waits for its code goes on
         session.clear()
     return redirect("/login?idle=1" if why == "idle" else "/login")
@@ -238,13 +238,14 @@ def login():
     return page("""<div class="card"><h2>Log in</h2><form method="post"><input type="hidden" name="csrf" value="{{ token }}">
 <label>User name</label><input name="user" autofocus><label>Password</label><input type="password" name="pw">
 <p class="err">{{ error }}</p><button class="pri">Log in</button></form>
-{% if secure %}<p class="mu" style="font-size:12px">Encrypted connection (HTTPS). The first time, compare the certificate
-fingerprint in your browser with the one in the app (Settings &gt; Web page).{% if code %} Admins then type a one-time code
+{% if secure %}<p class="mu" style="font-size:12px">{% if https %}Encrypted connection (HTTPS). The first time, compare the certificate
+fingerprint in your browser with the one in the Network Monitor window on the monitoring PC.{% else %}You are on the monitoring PC itself, so nothing
+crosses the network.{% endif %}{% if code %} Admins then type a one-time code
 that is sent to the local mailbox.{% endif %}</p>
 {% else %}<p class="err" style="font-size:13px"><b>Viewer sign-in only.</b> This page is not encrypted, so admin sign-in
-is turned off here. Admins: use the desktop app or the https:// address.</p>{% endif %}</div>""",
+is turned off here. Admins: use the https:// address, or the monitoring PC itself.</p>{% endif %}</div>""",
                 error=error or LOGIN_NOTES.get(request.args.get("idle") and "idle" or request.args.get("code"), ""),
-                secure=secure_enough(), code=g.user["login_code"])
+                secure=secure_enough(), https=request.is_secure, code=g.user["login_code"])
 
 
 LOGIN_NOTES = {"idle": "You were signed out after 15 minutes without activity.",
@@ -254,11 +255,10 @@ LOGIN_NOTES = {"idle": "You were signed out after 15 minutes without activity.",
 
 
 def _where_to_read(port):
-    """Where the admin finds the code: the desktop app, and the mailbox page on the same address."""
+    """Where the admin finds the code."""
     host = request.host
     host = host[:host.index("]") + 1] if host.startswith("[") else host.split(":")[0]
-    where = "the Mailbox window of the desktop app"
-    return where + (f", or the mailbox page https://{host}:{port} (mailbox password)" if port else "")
+    return f"the mailbox page https://{host}:{port} (mailbox password)" if port else "the mailbox folder"
 
 
 @app.route("/login/code", methods=["GET", "POST"])

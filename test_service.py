@@ -152,10 +152,14 @@ class WindowsService(unittest.TestCase):
             service.SvcStop()
         self.assertTrue(service.stopping.is_set())
 
-    def test_the_window_says_that_the_service_runs(self):
-        with mock.patch.object(winservice, "is_running", return_value=True), mock.patch.object(app, "show_message") as shown:
-            app.already_running_message(headless=False)
-        self.assertIn("https://localhost:", shown.call_args[0][0])
+    def test_starting_the_program_while_the_service_runs_opens_the_web_page(self):
+        import service
+        for browser, said in ((True, False), (False, True)):
+            with mock.patch.object(winservice, "is_running", return_value=True), mock.patch.object(app, "show_message") as shown, \
+                    mock.patch.object(service, "open_path", return_value=browser) as opened:
+                app.already_running_message(headless=False)
+            self.assertIn("https://localhost:", opened.call_args[0][0])
+            self.assertEqual(shown.called, said)
 
 
 class Certificate(unittest.TestCase):
