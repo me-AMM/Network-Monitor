@@ -314,7 +314,7 @@ The bot token and the heartbeat address are secrets, like the mail password. The
 
 ### Known limits
 
-- Both services run on a real installation with the right accounts and rights. The start before anyone signs in must still be shown (step 2 below).
+- Both services run on a real installation with the right accounts and rights. Not proven: the start before anyone signs in. After two logged restarts the services started by themselves about 2 minutes 20 seconds after Windows, but each time somebody had signed in shortly before. Windows is set to start them without a sign-in. Step 2 below would prove it.
 - As a service there is no tray icon and no popup. Use email or Telegram alerts.
 - When the internet is down, Telegram and most email alerts are lost after one more try. The incident stays on the web page, and the heartbeat service warns.
 - The heartbeat service learns the public address of the network and when the PC is on.
