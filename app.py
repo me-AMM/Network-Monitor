@@ -15,13 +15,28 @@ Only one copy runs per program folder (a second start shows a message and exits 
 
 build.bat installs everything (see README.md).
 """
-import argparse, os, platform, queue, signal, sys, time
+import argparse, ctypes, os, platform, queue, signal, subprocess, sys, time
 
 if platform.system() != "Windows":
     sys.exit("Network Monitor runs on Windows only.")
 if "--web-service" in sys.argv[1:]:                 # the web page's own process: it leaves before any part of the engine is loaded
     import web_service
     sys.exit(web_service.host())
+
+
+def start_as_admin(args):
+    """The program needs Administrator rights (nmap, the private data folder), so it asks Windows for them and starts again.
+    Returns the exit code for this copy, or None to go on. The program file itself must not demand the rights (PyInstaller's
+    --uac-admin): Windows then refuses to start the web page service, whose account does not have them (error 740)."""
+    shell = ctypes.windll.shell32
+    if not getattr(sys, "frozen", False) or "--check-build" in args or shell.IsUserAnAdmin():
+        return None
+    started = shell.ShellExecuteW(None, "runas", sys.executable, subprocess.list2cmdline(args), None, 1) > 32
+    return 0 if started else 5                      # 5: the person said No
+
+
+if __name__ == "__main__" and (_code := start_as_admin(sys.argv[1:])) is not None:
+    sys.exit(_code)
 
 import data_dir, events, keystore, mailer, monitor, old_files, scanner, settings, shared, store, users      # noqa: E402
 from single_instance import AlreadyRunning, SingleInstance                 # noqa: E402
@@ -57,6 +72,18 @@ def files_stay_in_place(bundle, program):
         raise RuntimeError(f"The program unpacks itself to {bundle}. Build it with --onedir.")
 
 
+def check_no_admin_needed(program):
+    """See start_as_admin(). Reads what the program file tells Windows (its manifest)."""
+    import win32api
+    file = win32api.LoadLibraryEx(program, 0, 2)    # 2 = as data, nothing runs
+    try:
+        manifest = win32api.LoadResource(file, 24, 1)
+    finally:
+        win32api.FreeLibrary(file)
+    if b"asInvoker" not in manifest:
+        raise RuntimeError("The program file demands Administrator rights, so the web page service cannot start.")
+
+
 def check_database(path):
     test = store.Database(path)
     try:
@@ -73,6 +100,7 @@ def check_build(out_file):
     import tempfile, traceback
     steps = [
         ("libraries stay in the program folder", lambda d: files_stay_in_place(monitor.BUNDLE_DIR, data_dir.PROGRAM_DIR)),
+        ("starts without Administrator rights", lambda d: check_no_admin_needed(sys.executable)),
         ("HTTPS certificate (cryptography)", lambda d: __import__("tls_cert").ensure_certificate(
             os.path.join(d, "c.pem"), os.path.join(d, "k.pem"))),
         ("TLS for the web pages (cheroot)", lambda d: __import__("cheroot.ssl.builtin")),

@@ -71,7 +71,8 @@ if exist NetworkMonitor.exe del /q NetworkMonitor.exe
 if exist dist\NetworkMonitor rmdir /s /q dist\NetworkMonitor
 rem --onedir, not --onefile: a one-file program unpacks its libraries to a temporary folder at every start. With
 rem Administrator rights that is not safe, because someone could swap them there (see the PyInstaller manual).
-%PY% -m PyInstaller --noconfirm --clean --onedir --windowed --uac-admin --name NetworkMonitor ^
+rem No --uac-admin: app.py asks for Administrator rights itself. The web page service must start without them.
+%PY% -m PyInstaller --noconfirm --clean --onedir --windowed --name NetworkMonitor ^
     --icon "%~dp0netmon.ico" --version-file "%~dp0version_info.txt" ^
     --add-data "%~dp0rules.csv;." --add-data "%~dp0rules_v420.csv;." --add-data "%~dp0device_types.csv;." --add-data "%~dp0netmon.ico;." --add-data "%~dp0web_assets;web_assets" ^
     --collect-all customtkinter --hidden-import pystray._win32 --hidden-import win32timezone ^

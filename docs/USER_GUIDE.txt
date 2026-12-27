@@ -20,7 +20,7 @@ INSTALL IT (what most people do)
    - The program folder: everyone can read and run the program (Windows needs that to start it from a
      shortcut), only an administrator can change it.
    - The data folder inside it (settings, devices, incidents, journal, keys and password hashes): only
-     administrators can open it. The app can, because it always runs as Administrator.
+     administrators can open it. The app can, because it asks for Administrator rights.
    If the protection cannot be applied, the setup says so in a red warning.
    "Start monitoring when this PC starts" (off by default) installs two Windows services: the engine, and the web page,
    which runs with almost no rights. See RUNNING AS A WINDOWS SERVICE.

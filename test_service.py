@@ -162,6 +162,35 @@ class WindowsService(unittest.TestCase):
             self.assertEqual(shown.called, said)
 
 
+class AdministratorRights(unittest.TestCase):
+    """The web page service has an account without these rights. Windows refused to start a program file that always demands them."""
+    def start(self, *args, installed=True, admin=False, answer=42):
+        import app
+        shell = mock.Mock()
+        shell.IsUserAnAdmin.return_value = admin
+        shell.ShellExecuteW.return_value = answer
+        with mock.patch.object(app.sys, "frozen", installed, create=True), mock.patch.object(app.ctypes, "windll", mock.Mock(shell32=shell)):
+            return app.start_as_admin(list(args)), shell.ShellExecuteW
+
+    def test_the_program_file_does_not_demand_them(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build.bat"), encoding="utf-8") as f:
+            self.assertNotIn("--uac-admin", "".join(x for x in f if not x.startswith("rem ")))
+
+    def test_a_person_is_asked_for_them(self):
+        code, asked = self.start("--set-password", "admin")
+        self.assertEqual(code, 0)
+        self.assertEqual(asked.call_args.args[1:4], ("runas", sys.executable, "--set-password admin"))
+
+    def test_no_means_that_it_does_not_start(self):
+        self.assertEqual(self.start(answer=5)[0], 5)
+
+    def test_nothing_is_asked_when_it_is_not_needed(self):
+        for args, more in (((), {"admin": True}), ((), {"installed": False}), (("--check-build", "x"), {})):
+            code, asked = self.start(*args, **more)
+            self.assertIsNone(code)
+            asked.assert_not_called()
+
+
 class SetupStartsTheProgram(unittest.TestCase):
     def test_with_the_rights_it_needs(self):
         """The program needs Administrator rights. A "postinstall" line runs without them unless it says otherwise (error 740)."""
