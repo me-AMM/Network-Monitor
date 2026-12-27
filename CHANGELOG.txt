@@ -8,6 +8,16 @@ NOT RELEASED YET (changes after 4.3.0):
   the quick scan, which then opened a new one.
 - All tests run with pytest, packages are pinned, and GitHub is set up to run the tests and a vulnerability check.
 - New: lab/ and docs/LAB_RESULTS.md, a measured comparison of the versions. The MIT license.
+- New: runs as a Windows service that starts before anyone signs in (a choice in the setup). The web page is then a second
+  service with almost no rights, which can only ask the engine for a fixed list of things.
+- New: one SQLite database instead of CSV and JSON files. The old files are compared row by row and kept.
+- The web page now does everything: scan permission, deep scans, finding devices, rules, settings, the log. The window is
+  only for the first-time setup, a short status and resetting the admin sign-in.
+- Admins sign in with an authenticator app instead of an emailed code, with recovery codes. It cannot be switched off. The
+  first sign-in after the upgrade must be on the monitoring PC.
+- Removed: the built-in mail server, the mailbox page (port 1725) and its password. Saved emails stay on the disk.
+- The program is installed as a folder. The one-file version unpacked its libraries to a temporary folder at every start.
+- Settings can no longer be changed by editing settings.json. Use the Settings page.
 
 IN 4.3.0:
 

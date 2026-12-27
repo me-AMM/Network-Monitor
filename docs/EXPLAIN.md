@@ -265,3 +265,74 @@ We do not ask nmap, because nmap is what we test. The script reads the open port
 
 **5. Why pin packages, if new versions repair problems?**
 Pinning does not mean never updating. It means that an update is a decision: we change the list, run the tests, and everyone gets the same files. The audit tells us when an update is needed.
+
+## Phase 4: a stronger base
+
+Not done yet from the plan: Telegram, the heartbeat, a new lab run and the release.
+
+### 1. A Windows service (`winservice.py`, `app.run_service`)
+
+A normal program stops when you sign out. A Windows service starts with the PC. Ours runs as SYSTEM, because nmap needs full rights to recognise operating systems. If it crashes, it ends with an error code and Windows starts it again.
+
+The program is now packed as a folder. A one-file program unpacks its libraries into a temporary folder at every start, and with full rights that would give an attacker a place to swap one.
+
+### 2. One database (`store.py`, `old_files.py`)
+
+SQLite is one file and part of Python. A change is written completely or not at all, so a power cut cannot leave half an incident.
+
+The move from the old files goes in this order: write everything into a new file, read it back, compare every row with the old files, and only then rename the new file. Before the rename the old files count, after it the database. We cut the move off at every single file operation in a test, and no data was lost.
+
+An incident is written in two places, the journal and the database. A small note called "unfinished" is saved first. If the PC stops in between, the next start reads the note and finishes the job.
+
+### 3. The web page as its own process (`web_service.py`, `pipe.py`, `engine_api.py`)
+
+The web page is the part that strangers on the network can reach. So it runs under a Windows account that has almost no rights and cannot open the data folder. It talks to the engine through a named pipe, a kind of phone line inside the PC that only these two accounts can use.
+
+The engine answers only what is on a fixed list (every function marked with `@allow`). It checks the session on every request. Someone who breaks into the web page still cannot read the database, the keys or a password hash.
+
+### 4. The web page does everything (`engine_actions.py`, `web_admin.py`, `gui.py`)
+
+`engine_actions.py` does the work, `web_admin.py` draws the pages. The window shrank from 1,889 to about 240 lines. It keeps what the web page cannot do itself: the first password, another port when the page cannot start, and the reset of the admin sign-in.
+
+The mail password is never sent to the browser. If you change the mail server, you must type the password again. Otherwise someone with a stolen session could enter their own server and receive the saved password.
+
+### 5. The authenticator app (`totp.py`, `users.py`)
+
+The phone and the PC share a secret key. Both calculate six digits from the key and the time, new every 30 seconds. We accept one step before and after, because clocks differ a little. The last used step is saved, so a code never works twice, not even after a restart.
+
+Recovery codes are for a lost phone. We store only their hashes. The key itself must be stored readable, because the engine needs it to calculate.
+
+### Known limits
+
+- The two services were tested as two processes on one PC, but not yet installed. The Windows accounts, the rights and the start before sign-in must be checked by hand.
+- As a service there is no tray icon and no popup. Use email alerts.
+- Someone who takes over the web page process can misuse the session of an admin who is signed in at that moment.
+- An administrator of the PC can read the key of the authenticator app and reset the sign-in.
+- The key is typed into the phone by hand. A QR code would need one more package.
+
+### Check by hand
+
+1. Back up the `data` folder. Install the new version over 4.3.0 with the service switched on. All devices and incidents are there, and the Log page says OK.
+2. Restart the PC and do not sign in. After about three minutes, open the web page from another device.
+3. Sign in on the PC, connect your phone, save the recovery codes. Sign in from another PC with a new code. Try the same code twice: the second time fails.
+4. As a normal Windows user, open `data` and `web`: Windows refuses both.
+5. In `services.msc` stop "Network Monitor": the web page says that the engine is off. Start it again.
+6. Stop the service, start the program, use "Reset the admin sign-in", and connect the phone again.
+7. Uninstall: both services and the firewall rule are gone, and `data` is still there.
+
+### Five questions an examiner may ask
+
+**1. Why two processes? One is simpler.**
+The engine needs full rights for nmap. The web page is what others can reach. If both are one process, a mistake in the web page gives away the whole PC. Apart, it gives away a process that can only ask for a fixed list of things.
+
+**2. Why SQLite and not a database server?**
+One program on one PC writes to it. A server would be another service to install, protect and update. SQLite is a file with safe writes and is already part of Python.
+
+**3. How does the PC know the code of the phone without internet?**
+Both have the same key and the same time. The code is HMAC-SHA1 of the key and the number of 30-second steps since 1970, cut to six digits. Our function gives the official test values of RFC 6238.
+
+**4. SHA-1 is broken. Why do you use it?**
+Collisions were found in SHA-1: two texts with the same hash. HMAC does not depend on that, and nobody knows a practical attack on HMAC-SHA1. Many authenticator apps support only this variant.
+
+**5. Six digits are only a million possibilities. Can they be guessed?**
+Not in practice. The attacker needs the password first. After 5 wrong tries the address waits 5 minutes, and after 10 wrong codes from any addresses that user waits too. That is about 2,900 tries a day against codes that change every 30 seconds, with three valid at a time: a chance of under 1% per day, and every try is in the log.
