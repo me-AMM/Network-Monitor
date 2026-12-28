@@ -27,7 +27,7 @@ class Admin(unittest.TestCase):
         self.c = web.app.test_client()
         self.csrf = re.search(r'name="csrf" value="(\w+)"', self.c.get("/login").get_data(as_text=True))[1]
         self.c.post("/login", data={"csrf": self.csrf, "user": "admin", "pw": "correct horse"})
-        self.csrf = re.search(r'name="csrf" value="(\w+)"', self.c.get("/devices").get_data(as_text=True))[1]
+        self.csrf = re.search(r'data-csrf="(\w+)"', self.c.get("/").get_data(as_text=True))[1]
 
     def test_quitting_during_a_restart_of_the_web_page_leaves_nothing_running(self):
         """A web server that starts after stop() would keep the program alive for ever."""
@@ -49,15 +49,16 @@ class Admin(unittest.TestCase):
         events.JOURNAL = None
 
     def get(self, path):
+        """The data behind a page."""
         r = self.c.get(path)
         self.assertEqual(r.status_code, 200, path)
-        return r.get_data(as_text=True)
+        return r.get_json()
 
     def post(self, path, status=200, **form):
-        r = self.c.post(path, data=dict(form, csrf=self.csrf), follow_redirects=True)
-        text = r.get_data(as_text=True)
-        self.assertEqual(r.status_code, status, text[-600:])
-        return text
+        """Presses a button. Returns the text that the admin sees."""
+        r = self.c.post(path, data=dict(form, csrf=self.csrf))
+        self.assertEqual(r.status_code, status, r.get_data(as_text=True)[-600:])
+        return r.get_json()["note" if status == 200 else "error"]
 
     def file(self, text, name="list.csv"):
         return io.BytesIO(text if isinstance(text, bytes) else text.encode()), name
@@ -66,11 +67,47 @@ class Admin(unittest.TestCase):
         with open(events.JOURNAL.path, encoding="utf-8") as f:
             return [e for e in map(json.loads, f) if e["action"] == action]
 
-    def test_every_page_opens_and_every_form_has_its_token(self):
-        for path in ("/devices", "/admin/dashboard", "/admin/scans", "/admin/incidents", "/admin/devices", "/admin/find", "/admin/rules",
-                     "/admin/log", "/admin/settings", "/admin/users", "/admin/device/cam"):
-            text = self.get(path)
-            self.assertEqual(len(re.findall(r'<form[^>]*method="post"', text)), text.count('name="csrf"'), path)
+    def test_everything_a_page_asks_for_is_there(self):
+        for path in ("/api/net", "/api/history", "/api/settings", "/api/found", "/api/device?name=cam"):
+            self.assertIsInstance(self.get(path), dict)
+        self.assertEqual(self.c.get("/api/device?name=nobody").status_code, 409)
+        page = self.c.get("/").get_data(as_text=True)
+        files = re.findall(r'(?:src|href)="(/[^"]+)"', page)
+        self.assertEqual({f"/js/{name}" for name in web.SCRIPTS}, {f for f in files if f.startswith("/js/")})
+        for path in files:
+            self.assertEqual(self.c.get(path).status_code, 200, path)
+        self.assertEqual(len(re.findall(r'<form[^>]*method="post"', page)), page.count('name="csrf"'))
+        self.assertNotRegex(page, r"<script(?![^>]* src=)|\son\w+=")                             # the browser refuses scripts inside the page
+
+    def test_only_our_own_files_can_be_read(self):
+        for path in ("/js/web.py", "/js/..%2fweb.py", "/js/..%5cweb.py", "/js/app.html", "/js/%2e%2e%2fsettings.json"):
+            self.assertEqual(self.c.get(path).status_code, 404, path)
+
+    def test_every_address_the_page_uses_exists(self):
+        rules_ = {r.rule for r in web.app.url_map.iter_rules()}
+        text = "".join(web.read_asset(name) for name in web.SCRIPTS)
+        used = set(re.findall(r'"(/(?:admin|api)/[\w/.-]+)"', text))
+        self.assertGreater(len(used), 20)
+        self.assertEqual(used - rules_, set())
+        self.assertEqual({r for r in rules_ if r.startswith(("/admin/", "/api/")) and "<" not in r and f'"{r}"' not in text}, set())
+
+    def test_old_addresses_lead_to_the_new_page(self):
+        for path in ("/devices", "/admin/dashboard", "/admin/scans", "/admin/incidents", "/admin/find", "/admin/rules", "/admin/log", "/admin/settings", "/admin/users"):
+            r = self.c.get(path)
+            self.assertEqual((r.status_code, r.headers["Location"][:3]), (302, "/#/"), path)
+
+    def test_a_viewer_sees_only_what_is_up_or_down(self):
+        users.save("viewer", "battery staple", "viewer")
+        c = web.app.test_client()
+        token = re.search(r'name="csrf" value="(\w+)"', c.get("/login").get_data(as_text=True))[1]
+        c.post("/login", data={"csrf": token, "user": "viewer", "pw": "battery staple"})
+        self.assertEqual(set(c.get("/api/net").get_json()["rows"][0]), {"name", "status", "time"})
+        self.assertNotIn("10.0.0", c.get("/api/net").get_data(as_text=True))
+        for path in ("/api/history", "/api/settings", "/api/found", "/api/device?name=cam", "/admin/incidents.csv"):
+            self.assertEqual(c.get(path).status_code, 403, path)
+        token = re.search(r'data-csrf="(\w+)"', c.get("/").get_data(as_text=True))[1]
+        for path in (r.rule for r in web.app.url_map.iter_rules() if "POST" in r.methods and r.rule.startswith("/admin/")):
+            self.assertEqual(c.post(path, data={"csrf": token}).status_code, 403, path)
 
     def test_every_change_needs_the_token(self):
         paths = [r.rule for r in web.app.url_map.iter_rules() if "POST" in r.methods]
@@ -86,7 +123,7 @@ class Admin(unittest.TestCase):
         self.assertEqual(self.audited("MONITORING_PAUSED")[0]["actor"], "web:admin")
 
     def test_scanning_needs_a_clear_yes(self):
-        self.assertIn("Scanning is off", self.get("/devices"))
+        self.assertFalse(self.get("/api/net")["status"]["consent"])
         self.post("/admin/allow-scans", status=409)
         self.assertFalse(self.svc.has_consent())
         self.post("/admin/deep-scan", status=409)
@@ -109,14 +146,16 @@ class Admin(unittest.TestCase):
             result = test_device_ids.run("cam", "10.0.0.1", ports=ports)
         with shared.LOCK:
             shared.STATE["scans"] = {"cam": {"Quick": result, "Deep": None, "UDP": None}}
+            shared.STATE["reports"] = monitor.get_incident_reports()
         self.assertEqual(test_device_ids.types("cam"), ["New open port (port 8000)"])
-        self.assertIn("Accept the Quick scan", self.get("/admin/scans"))
+        self.assertEqual(self.get("/api/device?name=cam")["shown"]["scan_type"], "Quick")
+        self.assertEqual([p["sort"] for p in self.get("/api/net")["rows"][0]["problems"]], ["change"])
         self.assertIn("treated as normal", self.post("/admin/accept", name="cam", kind="Quick"))
         self.assertEqual(test_device_ids.types("cam"), [])
         self.post("/admin/accept", status=409, name="router", kind="Quick")
 
     def test_device_list_files(self):
-        self.assertIn("1 devices are monitored", self.post("/admin/devices/upload", file=self.file("device_name,ip_address\nnew,10.0.0.7\n")))
+        self.assertIn("1 device in the list now", self.post("/admin/devices/upload", file=self.file("device_name,ip_address\nnew,10.0.0.7\n")))
         self.assertEqual(self.svc.devices, [("new", "10.0.0.7")])
         text = self.post("/admin/devices/upload", status=409, file=self.file("device_name,ip_address\nx,not-an-ip\n"))
         self.assertIn("Line 2", text)
@@ -145,11 +184,10 @@ class Admin(unittest.TestCase):
                 if engine_actions.FIND["state"] == "done":
                     break
                 time.sleep(0.02)
-        text = self.get("/admin/find")
-        self.assertIn("1 new on 10.0.0.0/24", text)
-        self.assertNotIn("<script>", text)
-        self.post("/admin/find", status=409)
-        self.post("/admin/find", tick="0", name0="tv", ip0="10.0.0.9")
+        result = self.get("/api/found")
+        self.assertEqual((result["network"], [d["ip"] for d in result["found"]]), ("10.0.0.0/24", ["10.0.0.9"]))
+        self.post("/admin/find/add", status=409)
+        self.post("/admin/find/add", tick="0", name0="tv", ip0="10.0.0.9")
         self.assertEqual(self.svc.devices, DEVICES + [("tv", "10.0.0.9")])
 
     def test_rules(self):
@@ -170,12 +208,13 @@ class Admin(unittest.TestCase):
         self.post("/admin/settings", what="save", smtp_password="mail-pw-123", email_enabled="on", **self.MAIL)
         self.assertEqual((settings.load()["smtp_host"], settings.load()["smtp_password"], settings.load()["email_enabled"]),
                          ("smtp.example.com", "mail-pw-123", True))
-        self.assertNotIn("mail-pw-123", self.get("/admin/settings"))
+        self.assertNotIn("mail-pw-123", json.dumps(self.get("/api/settings")))
+        self.assertTrue(self.get("/api/settings")["settings"]["saved"]["smtp_password"])
         self.assertNotIn("mail-pw-123", json.dumps(self.audited("SETTINGS_CHANGED")))
         self.post("/admin/settings", what="save", **dict(self.MAIL, mail_to="other@example.com"))
         self.assertEqual(settings.load()["smtp_password"], "mail-pw-123")                          # empty = keep it
         for bad in ({"web_port": "80"}, {"web_port": "x"}, {"web_bind": "everywhere"}, {"smtp_port": "0", "email_enabled": "on"}):
-            self.post("/admin/settings", what="save", **dict(self.MAIL, **bad))
+            self.post("/admin/settings", status=409, what="save", **dict(self.MAIL, **bad))
             self.assertEqual((settings.load()["web_port"], settings.load()["web_bind"]), (1717, "all"), bad)
         self.assertEqual(settings.load()["mail_to"], "other@example.com")
 
@@ -185,7 +224,7 @@ class Admin(unittest.TestCase):
         with mock.patch.object(mailer, "send_test", side_effect=lambda cfg: sent.append(cfg)):
             for changed in ({"smtp_host": "evil.example.net"}, {"smtp_port": "2500"}, {"smtp_security": "none"}):
                 for form in ({"what": "test"}, {"what": "save", "email_enabled": "on"}):
-                    self.assertIn("type the mail password again", self.post("/admin/settings", **form, **dict(self.MAIL, **changed)))
+                    self.assertIn("type the mail password again", self.post("/admin/settings", status=409, **form, **dict(self.MAIL, **changed)))
             self.assertEqual(sent, [])
             self.assertIn("Sent to you@example.com", self.post("/admin/settings", what="test", **self.MAIL))
         self.assertEqual(settings.load()["smtp_host"], "smtp.example.com")
@@ -255,19 +294,14 @@ class Admin(unittest.TestCase):
         other.execute("UPDATE incidents SET severity = 'Low'")
         other.commit()
         other.close()
-        self.assertIn("1 problem(s) found", self.post("/admin/log/check"))
-        self.assertIn("&#39;severity&#39; was changed outside", self.get("/admin/log"))
-        self.assertIn("log has a problem", self.get("/devices"))
+        self.assertIn("1 problem found", self.post("/admin/log/check"))
+        self.assertIn("'severity' was changed outside", self.get("/api/settings")["log"]["problems"][0])
+        self.assertFalse(self.get("/api/net")["status"]["log_ok"])
         self.post("/admin/log/accept", status=409, seen="1")
         self.post("/admin/log/accept", status=409, seen="7", agree="yes")
         self.assertIn("Accepted", self.post("/admin/log/accept", seen="1", agree="yes"))
         self.assertIn("are fine", self.post("/admin/log/check"))
         self.assertEqual((self.audited("INTEGRITY_ACCEPTED")[0]["actor"], self.audited("INTEGRITY_ACCEPTED")[0]["source"]), ("web:admin", "web"))
-
-    def test_the_back_link_stays_on_this_site(self):
-        for referrer, back in (("http://localhost/admin/rules", "/admin/rules"), ("http://evil.example/x", "/"), ("http://localhost//evil.example", "/")):
-            r = self.c.post("/admin/rules/upload", data={"csrf": self.csrf}, headers={"Referer": referrer})
-            self.assertIn(f'href="{back}">Back', r.get_data(as_text=True))
 
 
 if __name__ == "__main__":

@@ -71,7 +71,7 @@ class SignIn(unittest.TestCase):
         key = re.search(r'Key: <b class="key">([A-Z2-7 ]+)<', self.get(c, "/login/connect").get_data(as_text=True))[1].replace(" ", "")
         r = self.post(c, "/login/connect", code=self.code(key))
         codes = re.search(r'<pre class="key">([^<]+)<', r.get_data(as_text=True))[1].split()
-        self.assertEqual(self.get(c, "/admin/devices").status_code, 200)
+        self.assertEqual(self.get(c, "/api/settings").status_code, 200)
         self.c = c
         self.now += 60
         return key, codes
@@ -80,7 +80,7 @@ class SignIn(unittest.TestCase):
         return totp.code(key, int(self.now // 30) + step)
 
     def in_as_admin(self, c, env=HERE):
-        return self.get(c, "/admin/devices", env).status_code == 200
+        return self.get(c, "/api/settings", env).status_code == 200
 
     def audited(self, action):
         with open(events.JOURNAL.path, encoding="utf-8") as f:
@@ -165,8 +165,8 @@ class SignIn(unittest.TestCase):
     def test_new_recovery_codes_need_the_app(self):
         key, old = self.connect()
         for wrong in ("000000", old[0]):
-            self.assertIn("Wrong code", self.post(self.c, "/admin/users", what="recovery", code=wrong).get_data(as_text=True))
-        new = re.search(r'<pre class="key">([^<]+)<', self.post(self.c, "/admin/users", what="recovery", code=self.code(key)).get_data(as_text=True))[1].split()
+            self.assertIn("Wrong code", self.post(self.c, "/admin/recovery", code=wrong).get_json()["error"])
+        new = self.post(self.c, "/admin/recovery", code=self.code(key)).get_json()["codes"]
         self.assertFalse(set(old) & set(new))
         self.assertIsNone(users.use_code("admin", old[1]))
         self.assertEqual(users.use_code("admin", new[1]), "recovery code")
@@ -208,7 +208,7 @@ class SignIn(unittest.TestCase):
         users.save("viewer", "battery staple", "viewer")
         c = self.client()
         self.assertTrue(self.password(c, THERE, "viewer", "battery staple").headers["Location"].endswith("/"))
-        self.assertIn("Network devices", self.get(c, "/devices", THERE).get_data(as_text=True))
+        self.assertIn('data-role="viewer"', self.get(c, "/", THERE).get_data(as_text=True))
 
     def test_the_reset_is_not_on_the_list_for_the_web_page(self):
         self.connect()

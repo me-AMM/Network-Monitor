@@ -239,15 +239,15 @@ class SettingsPage(test_web_admin.Admin):
                   heartbeat_url=self.URL, **self.FORM)
         saved = settings.load()
         self.assertEqual((saved["telegram_token"], saved["heartbeat_url"], saved["telegram_enabled"]), (TOKEN, self.URL, True))
-        for text in (self.get("/admin/settings"), json.dumps(self.audited("SETTINGS_CHANGED"))):
+        for text in (json.dumps(self.get("/api/settings")), json.dumps(self.audited("SETTINGS_CHANGED"))):
             self.assertNotIn(TOKEN, text)
             self.assertNotIn("secret-id", text)
         self.post("/admin/settings", what="save", telegram_enabled="on", heartbeat_enabled="on", **self.FORM)
         self.assertEqual(settings.load()["telegram_token"], TOKEN)                                  # empty = keep it
 
     def test_it_cannot_be_switched_on_half_filled_in(self):
-        self.assertIn("bot token", self.post("/admin/settings", what="save", telegram_enabled="on", **self.FORM))
-        self.assertIn("https://", self.post("/admin/settings", what="save", heartbeat_enabled="on", **self.FORM))
+        self.assertIn("bot token", self.post("/admin/settings", status=409, what="save", telegram_enabled="on", **self.FORM))
+        self.assertIn("https://", self.post("/admin/settings", status=409, what="save", heartbeat_enabled="on", **self.FORM))
         self.assertFalse(settings.load()["telegram_enabled"] or settings.load()["heartbeat_enabled"])
 
     def test_the_test_buttons_save_nothing(self):
@@ -255,16 +255,15 @@ class SettingsPage(test_web_admin.Admin):
             self.assertIn("Sent", self.post("/admin/settings", what="telegram", telegram_token=TOKEN, **self.FORM))
             self.assertEqual(sent.call_args.args[0]["telegram_token"], TOKEN)
         with mock.patch.object(outside, "call_heartbeat", return_value="No answer."):
-            self.assertIn("No answer.", self.post("/admin/settings", what="heartbeat", heartbeat_url=self.URL, **self.FORM))
+            self.assertIn("No answer.", self.post("/admin/settings", status=409, what="heartbeat", heartbeat_url=self.URL, **self.FORM))
         self.assertEqual((settings.load()["telegram_token"], settings.load()["heartbeat_url"]), ("", ""))
 
     def test_find_my_chat(self):
         form = dict(self.FORM, telegram_chat="", telegram_token=TOKEN, what="chat")
         with mock.patch.object(outside, "telegram_chats", return_value=([], None)):
-            self.assertIn("Send any message to your bot", self.post("/admin/settings", **form))
+            self.assertIn("Send any message to your bot", self.post("/admin/settings", status=409, **form))
         with mock.patch.object(outside, "telegram_chats", return_value=([("42", "Me"), ("7", "<b>Stranger")], None)):
-            page = self.post("/admin/settings", **form)
-        self.assertIn("&lt;b&gt;Stranger", page)
+            self.assertIn("Pick yourself", self.post("/admin/settings", **form))
         self.assertEqual(settings.load()["telegram_chat"], "")                                      # the admin must choose
         with mock.patch.object(outside, "telegram_chats", return_value=([("42", "Me")], None)):
             self.assertIn("Me", self.post("/admin/settings", **form))

@@ -66,7 +66,7 @@ def _clean(value):
 def _friendly(e, cfg):
     host, port = cfg["smtp_host"].strip(), cfg["smtp_port"]
     if isinstance(e, smtplib.SMTPAuthenticationError):
-        return "The mail server refused the user name or password. (Gmail and Outlook need an app password.)"
+        return "The mail server refused the user name or password. (Gmail needs an app password. Outlook.com does not accept passwords from programs any more.)"
     if isinstance(e, smtplib.SMTPSenderRefused):
         return f"The mail server did not accept the From address: {_clean(e.smtp_error)}"
     if isinstance(e, smtplib.SMTPRecipientsRefused):

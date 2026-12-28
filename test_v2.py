@@ -338,11 +338,11 @@ def test_web_page(check, admin):
         shared.STATE["scans"] = {"old1": {"Quick": qres, "Deep": res}}
         shared.STATE["moves"] = {"old1": {"old_ip": "192.168.1.10", "new_ip": "192.168.1.50", "mac": "AA", "found_at": monitor.now()}}
         shared.STATE["reports"] = monitor.get_incident_reports()
-    home = c.get("/").get_data(as_text=True)
-    check("web: home shows the scan type and the move question", "Quick, " in home and "192.168.1.50" in home)
-    scans = c.get("/admin/scans").get_data(as_text=True)
-    check("web: scan details show the type and the older Deep scan", "Quick scan finished" in scans and "older deep scan" in scans)
-    check("web: incidents page shows Problem and Found by", "Found by" in c.get("/admin/incidents").get_data(as_text=True))
+    home, net = c.get("/").get_data(as_text=True), c.get("/api/net").get_json()
+    check("web: the map gets both scans and the move question", set(net["rows"][0]["scans"]) == {"Quick", "Deep"} and net["moves"][0]["new_ip"] == "192.168.1.50")
+    details = c.get("/api/device?name=old1").get_json()
+    check("web: the details hold the newest scan and the older Deep scan", details["shown"]["scan_type"] == "Quick" and details["other"]["scan_type"] == "Deep")
+    check("web: the history says who found it", all(e["found"] for e in c.get("/api/history").get_json()["events"]))
     check("web: CSV export works", c.get("/admin/incidents.csv").status_code == 200)
     svc = engine_api.API.svc = mock.Mock()
     svc.do = lambda fn: fn()
@@ -354,7 +354,7 @@ def test_web_page(check, admin):
     fav, logo = web.app.test_client().get("/favicon.ico"), web.app.test_client().get("/logo.png")    # no login
     check("web: the browser tab icon and the header logo load without a login",
           fav.status_code == 200 and fav.data[:4] == b"\x00\x00\x01\x00"
-          and logo.status_code == 200 and logo.data[:8] == b"\x89PNG\r\n\x1a\n" and 'src="/logo.png?v=2"' in home)
+          and logo.status_code == 200 and logo.data[:8] == b"\x89PNG\r\n\x1a\n" and 'href="/favicon.ico?v=2"' in home)
 
 
 def test_dashboards(check, admin):
@@ -385,9 +385,8 @@ def test_dashboards(check, admin):
         shared.STATE["scans"] = {}
         shared.STATE["moves"] = {}
         shared.STATE["reports"] = [mk(7, "def3", "Risky service open (port 23)", "High", "Open", datetime.now())]
-    page_ = c.get("/admin/dashboard").get_data(as_text=True)
-    check("web: dashboard page shows the week and links each device", "Incidents in the last 7 days" in page_ and "/admin/device/def3" in page_)
-    dpage = c.get("/admin/device/def3?days=30").get_data(as_text=True)
-    check("web: device dashboard opens (30 days)", "Incidents of def3" in dpage and "ping available" in dpage)
-    check("web: unknown device gives 404", c.get("/admin/device/nope").status_code == 404)
-    check("web: Devices tab links to the device dashboard", "/admin/device/def3" in c.get("/").get_data(as_text=True))
+    week = c.get("/api/history").get_json()["week"]
+    check("web: the history has the numbers of the week", week["total"] == 1 and week["by_device"] == [["def3", 1]])
+    numbers = c.get("/api/device?name=def3").get_json()
+    check("web: a device has its numbers for 7 and 30 days", (numbers["week"]["days"], numbers["month"]["days"]) == (7, 30) and numbers["month"]["downtime"]["available"] == 100)
+    check("web: an unknown device is refused", c.get("/api/device?name=nope").status_code == 409)

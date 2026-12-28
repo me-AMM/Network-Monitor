@@ -125,7 +125,7 @@ def check_build(out_file):
             os.path.join(d, "c.pem"), os.path.join(d, "k.pem"))),
         ("TLS for the web pages (cheroot)", lambda d: __import__("cheroot.ssl.builtin")),
         ("database (SQLite)", lambda d: check_database(os.path.join(d, "t.db"))),
-        ("web page (Flask)", lambda d: __import__("web")),
+        ("web page (Flask)", lambda d: [__import__("web").read_asset(name) for name in (*__import__("web").SCRIPTS, "app.html", "layout.html", "style.css")]),
         ("web page service", lambda d: (__import__("web_service"), __import__("pipe"))),
         ("password store (keyring)", lambda d: __import__("keyring.backends.Windows")),
         ("tray icon (pystray)", lambda d: (__import__("pystray._win32"), __import__("service_icon"), __import__("tray").make_icon(True))),
@@ -342,7 +342,7 @@ def run_headless(svc, allow_scans):
                     say(f"{monitor.now()}  resolved {r['device_name']}: {r['incident_type']}")
         elif kind == "moves":
             for name, m in svc.pending_moves().items():
-                say(f"{monitor.now()}  ? {name} may have moved to {m['new_ip']}. Confirm it on the web page (Devices tab).")
+                say(f"{monitor.now()}  ? {name} may have moved to {m['new_ip']}. Confirm it on the web page.")
 
     svc.listeners.append(on_event)
     svc.start()

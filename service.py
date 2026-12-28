@@ -330,9 +330,12 @@ class Service:
             self._emit("integrity")
 
     def _scan_done(self, name, result):
-        self.busy.pop(name, None)
+        running = self.scans.status().get(name) if self.scans else None      # another scan of it may have started already
         with shared.LOCK:
-            shared.STATE["busy"].pop(name, None)
+            for busy in (self.busy, shared.STATE["busy"]):
+                busy.pop(name, None)
+                if running:
+                    busy[name] = running
         if result.get("error"):
             self._alert(result["error"])
         elif result.get("problem"):
@@ -347,7 +350,7 @@ class Service:
         if result.get("scan_type") == DEEP and name in self.deep_running:
             self.deep_running.discard(name)
             if not self.deep_running:
-                self._alert("Deep scan finished. Scan details shows what was found.", 12, error=False)
+                self._alert("Deep scan finished. Open a device to see what was found.", 12, error=False)
             else:
                 self._alert(f"Deep scan: {name} done, {plural(len(self.deep_running), 'device')} to go.", 8, error=False)
 
@@ -520,6 +523,16 @@ class Service:
         else:
             self._alert("Those devices are already being deep scanned.", 6, error=False)
         return started
+
+    def check_again(self, name, kind, who=None):
+        """Somebody fixed something and wants to know at once. kind = "Ping" or a scan type. Returns the time."""
+        now = monitor.now()
+        if kind == "Ping":
+            self.check_now()
+        elif self.scans:
+            events.audit("SCAN_AGAIN", *_by(who), target=name, scan=kind)
+            self.scans.again(name, kind)
+        return now
 
     def accept_baseline(self, name, kind, who=None):
         try:

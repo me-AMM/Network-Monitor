@@ -252,10 +252,9 @@ class TwoProcesses(unittest.TestCase):
                 key = re.search(r'Key: <b class="key">([A-Z2-7 ]+)<', html)[1].replace(" ", "")
                 html = get("/login/connect", csrf=csrf(html), code=totp.code(key, int(time.time() // 30)))
                 self.assertIn("Save your recovery codes", html)
-                html = get("/admin/devices")
-                self.assertIn("Edit devices", html)
-                self.assertIn("Saved 1 devices", get("/admin/devices", csrf=csrf(html), devices="this pc,127.0.0.1"))
-                self.assertIn("this pc", get("/devices"))
+                token = re.search(r'data-csrf="(\w+)"', get("/"))[1]
+                self.assertIn("1 device in the list", get("/admin/devices", csrf=token, devices="this pc,127.0.0.1"))
+                self.assertIn("this pc", get("/api/net"))
                 self.assertEqual(sorted(os.listdir(other)), ["web"])            # the web page wrote only its certificate
                 self.assertFalse(os.path.exists(os.path.join(data, "web")))
             finally:

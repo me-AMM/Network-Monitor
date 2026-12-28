@@ -34,7 +34,8 @@ def make(app, host, port, https, cert_file, key_file, name):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)   # no other program may share or take over the port
             return sock
 
-    server = Server((host, port), app, numthreads=8, server_name=name)
+    server = Server((host, port), app, numthreads=8, server_name=name,
+                    request_queue_size=64)              # a browser asks for all files of the page at once
     if https:
         try:
             tls_cert.ensure_certificate(cert_file, key_file)

@@ -9,7 +9,7 @@ from test_split import ask
 
 
 def scan(device_type, os_guess=""):
-    return {"device_type": device_type, "scan": {"os_guess": os_guess, "scanned_at": "2026-12-28 10:00:00"}, "scan_type": "Quick",
+    return {"device_type": device_type, "scan": {"os_guess": os_guess, "scanned_at": "2026-12-28 10:00:00", "status": "ok"}, "scan_type": "Quick",
             "findings": [], "risk": "None found"}
 
 

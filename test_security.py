@@ -123,28 +123,28 @@ def test_https_and_sign_in(check):
     cookie = r.headers.get("Set-Cookie", "")
     check("over HTTPS the admin signs in; the cookie is Secure, HttpOnly and SameSite=Strict",
           r.status_code == 302 and "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie)
-    check("admin pages work over HTTPS", a.get("/admin/devices", base_url="https://localhost", environ_overrides=LAN).status_code == 200)
+    check("admin pages work over HTTPS", a.get("/api/history", base_url="https://localhost", environ_overrides=LAN).status_code == 200)
     check("the same admin pages are refused over plain HTTP from another PC",
-          a.get("/admin/devices", environ_overrides=LAN).status_code in (302, 403))
+          a.get("/api/history", environ_overrides=LAN).status_code in (401, 403))
     web.app.config["SESSION_COOKIE_SECURE"] = False
     h = client()
     h.post("/login", data={"csrf": "t" * 32, "user": "admin", "pw": "correct horse"})          # on this PC (localhost)
     check("an admin session cannot use admin pages over plain HTTP from another PC (403)",
-          h.get("/admin/devices", environ_overrides=LAN).status_code == 403)
+          h.get("/api/history", environ_overrides=LAN).status_code == 403)
     check("on this PC itself admin pages still work over HTTP (localhost never crosses the network)",
-          h.get("/admin/devices").status_code == 200)
+          h.get("/api/history").status_code == 200)
     web.app.config["SESSION_COOKIE_SECURE"] = True
     for s in engine_api.API.sessions.values():
         s["last"] -= engine_api.ADMIN_IDLE + 5
-    r = a.get("/admin/devices?auto=1", base_url="https://localhost", environ_overrides=LAN)
+    r = a.get("/api/history?auto=1", base_url="https://localhost", environ_overrides=LAN)
     check("an admin idle for 15 minutes is signed out (the auto refresh does not count)",
-          r.status_code == 302 and "/login" in r.headers["Location"])
+          r.status_code == 401 and r.get_json()["login"].startswith("/login"))
     b = client()
     b.post("/login", data={"csrf": "t" * 32, "user": "admin", "pw": "correct horse"}, base_url="https://localhost",
            environ_overrides=LAN)
     users.save("admin", "a new long password", "admin")
-    r = b.get("/admin/devices", base_url="https://localhost", environ_overrides=LAN)
-    check("changing a password ends that user's other sessions", r.status_code == 302 and "/login" in r.headers["Location"])
+    r = b.get("/api/history", base_url="https://localhost", environ_overrides=LAN)
+    check("changing a password ends that user's other sessions", r.status_code == 401 and r.get_json()["login"].startswith("/login"))
     web.stop()                     # as Service.stop() does when the app quits
 
 

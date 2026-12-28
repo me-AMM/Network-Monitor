@@ -53,6 +53,16 @@ def check_now(api, caller):
     api._on_main(api.svc.check_now)
 
 
+@allow("admin")
+def check_again(api, caller, name, kind):
+    """One device, now. kind = "Ping" or a scan type. Returns the time: a check from before it does not count."""
+    if name not in dict(api.svc.devices) or kind not in ("Ping", scanner.QUICK, scanner.DEEP, scanner.UDP):
+        raise Problem("This cannot be checked again.")
+    if kind != "Ping" and not api.svc.has_consent():
+        raise Problem("Allow scanning first (Settings, Scanning).")
+    return api._on_main(api.svc.check_again, name, kind, who=caller.who)
+
+
 # ---------------------------------------------------------------- scans
 @allow("admin")
 def allow_scans(api, caller):
@@ -63,7 +73,7 @@ def allow_scans(api, caller):
 def deep_scan(api, caller, names):
     """names = a list of device names, or None for all devices."""
     if not api.svc.has_consent():
-        raise Problem("Allow scanning first (Devices page).")
+        raise Problem("Allow scanning first (Settings, Scanning).")
     known = [n for n, _ in api.svc.devices]
     return api._on_main(api.svc.deep_scan, known if names is None else [n for n in known if n in names], who=caller.who)
 
@@ -128,7 +138,7 @@ def restore_device_list(api, caller, name):
 def find_devices(api, caller):
     """Starts one search of this PC's own network. find_result() says how it goes."""
     if not api.svc.has_consent():
-        raise Problem("Allow scanning first (Devices page).")
+        raise Problem("Allow scanning first (Settings, Scanning).")
     with _find_lock:
         if FIND["state"] == "running":
             return

@@ -38,7 +38,7 @@ class ScanScheduler(threading.Thread):
         self.devices = []                  # [(name, ip)]
         self.offset, self.due, self.last, self.udp_due = {}, {}, {}, {}
         self.busy = {}                     # name -> scan type running now
-        self.after_this = {}               # name -> Deep scan waiting for the running scan
+        self.after_this = {}               # name -> the scan type that waits for the running scan
         self.lock = threading.RLock()
         self.paused = False
         self.stop_flag = threading.Event()
@@ -89,14 +89,26 @@ class ScanScheduler(threading.Thread):
         with self.lock:
             ips = dict(self.devices)
             for name in names:
-                if name not in ips or self.busy.get(name) == DEEP or name in self.after_this:
+                if name not in ips or self.busy.get(name) == DEEP or self.after_this.get(name) == DEEP:
                     continue
                 if name in self.busy:
-                    self.after_this[name] = True       # starts when the running scan ends
+                    self.after_this[name] = DEEP       # starts when the running scan ends
                 else:
                     self._start(name, ips[name], DEEP)
                 count += 1
         return count
+
+    def again(self, name, kind):
+        """Scan this device once more now, because somebody changed something on it. A scan that runs already may have looked too
+        early, so the new one then starts after it."""
+        with self.lock:
+            ip = dict(self.devices).get(name)
+            if ip is None:
+                return
+            if name not in self.busy:
+                self._start(name, ip, kind)
+            elif self.after_this.get(name) != DEEP:
+                self.after_this[name] = kind
 
     def pause(self, paused):
         self.paused = paused
@@ -147,9 +159,9 @@ class ScanScheduler(threading.Thread):
                         entry = shared.STATE["scans"].get(name)
                         if entry and entry.get(kind) is result:
                             entry[kind] = None
-                deep_next = self.after_this.pop(name, False) and still_here
-                if deep_next:
-                    self._start(name, ip, DEEP)
+                then = self.after_this.pop(name, None)
+                if then and still_here:
+                    self._start(name, ip, then)
             self.wake.set()
         if still_here:
             self.on_result(name, result)

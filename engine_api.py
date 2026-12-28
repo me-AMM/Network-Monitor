@@ -10,7 +10,7 @@ web page process cannot read the database, the journal or a password hash, and c
 still do is misuse the session of an admin who is signed in at that moment: "ip" and "secure" are only what the web page says."""
 import csv, hashlib, io, json, os, secrets, threading, time
 
-import csv_safe, events, kinds, monitor, rules, scanflow, settings, shared, totp, users
+import csv_safe, events, kinds, monitor, scanflow, settings, shared, stories, totp, users
 
 ADMIN_IDLE = 15 * 60           # an admin session ends after 15 minutes without a click
 SESSION = 8 * 3600             # every session ends after 8 hours
@@ -333,7 +333,7 @@ class Api:
     # ---- what the pages show
     @allow("viewer")
     def overview(self, caller):
-        """The device table. A viewer gets only the name, the status and the time."""
+        """All devices, and what is wrong with them. A viewer gets only the name, the status and the time."""
         with shared.LOCK:
             devices, snaps = list(shared.STATE["devices"]), dict(shared.STATE["snaps"])
             reports = list(shared.STATE["reports"])
@@ -342,19 +342,31 @@ class Api:
         rows = [{"name": n, "ip": ip, "status": snaps.get(n, {}).get("status", "not_checked"),
                  "time": snaps.get(n, {}).get("time", "never")} for n, ip in devices]
         if caller.role != "admin" or not caller.secure:
-            return {"rows": [{k: r[k] for k in ("name", "status", "time")} for r in rows], "moves": []}
-        since, chosen = {}, kinds.chosen()
-        for r in reports:
-            if r["status"] == "Open":
-                since.setdefault(r["device_name"], r["detected_at"])
+            return {"rows": [{k: r[k] for k in ("name", "status", "time")} for r in rows], "moves": [], "together": [], "system": []}
+        still_open, chosen = [r for r in reports if r["status"] == "Open"], kinds.chosen()
+        problems = {}
+        for r in still_open:
+            problems.setdefault(r["device_name"], []).append(stories.problem(r, stories.finding_for(r, scans.get(r["device_name"]))))
         for row in rows:
             entry = scans.get(row["name"])
             sc = scanflow.shown(entry)
             row.update(kind=chosen.get(row["name"]) or kinds.guess(entry), chosen=chosen.get(row["name"], ""),
-                       type=sc["device_type"] if sc else "", risk=scanflow.device_risk(entry), since=since.get(row["name"], ""),
-                       scan=f"Scanning ({busy[row['name']]})" if busy.get(row["name"]) else
-                       f"{sc['scan_type']}, {shared.age_text(sc['scan']['scanned_at'])}" if sc else "")
-        return {"rows": rows, "moves": moves}
+                       type=sc["device_type"] if sc else "", risk=scanflow.device_risk(entry), problems=problems.pop(row["name"], []),
+                       busy=busy.get(row["name"], ""),
+                       scans={k: [r["scan"]["scanned_at"], r["scan"]["status"] == "ok" and not r.get("problem")] for k, r in (entry or {}).items() if r})
+        kind_of, groups = {r["name"]: r["kind"] for r in rows}.get, []
+        for g in stories.together(still_open):
+            names = [r["device_name"] for r in g]
+            groups.append({"names": names, "lead": stories.lead_of(names, kind_of), "since": g[0]["detected_at"]})
+        return {"rows": rows, "moves": moves, "together": groups, "system": [p for left in problems.values() for p in left]}
+
+    @allow("admin")
+    def history(self, caller):
+        """What happened, as short stories. Older resolved incidents are only in the exported file."""
+        with shared.LOCK:
+            reports, scans = list(shared.STATE["reports"]), dict(shared.STATE["scans"])
+        chosen = kinds.chosen()
+        return {"events": stories.history(reports, lambda n: chosen.get(n) or kinds.guess(scans.get(n))), "days": monitor.ARCHIVE_AFTER_DAYS}
 
     @allow("admin")
     def incidents(self, caller):
@@ -362,16 +374,14 @@ class Api:
             return {"rows": list(shared.STATE["reports"]), "days": monitor.ARCHIVE_AFTER_DAYS}
 
     @allow("admin")
-    def scan_results(self, caller):
-        """{device name: {"shown", "other", "udp"}}: the newest scan, the older one of the other kind, and the UDP scan."""
+    def device_details(self, caller, name):
+        """Everything the scans of one device found: the newest scan, the older one of the other kind, and the UDP scan."""
         with shared.LOCK:
-            scans = {n: dict(e or {}) for n, e in shared.STATE["scans"].items()}
-        out = {}
-        for name, entry in scans.items():
-            s = scanflow.shown(entry)
-            out[name] = {"shown": s, "other": entry.get("Deep" if s["scan_type"] == "Quick" else "Quick") if s else None,
-                         "udp": entry.get("UDP")}
-        return {"scans": out, "covered": rules.count()}
+            if name not in dict(shared.STATE["devices"]):
+                raise Problem("There is no device with this name.")
+            entry = dict(shared.STATE["scans"].get(name) or {})
+        s = scanflow.shown(entry)
+        return {"shown": s, "other": entry.get("Deep" if s["scan_type"] == "Quick" else "Quick") if s else None, "udp": entry.get("UDP")}
 
     @allow("admin")
     def export_incidents(self, caller):
