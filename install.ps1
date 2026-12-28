@@ -14,8 +14,8 @@
 # file together with publishing the Release, or the hash will not match and nothing gets installed.
 
 & {
-$Version        = '4.3.0'
-$ExpectedSha256 = 'DF2DB23A6309894F0994E90EAAE7991C2A528DF2CA7C990DCDC0B77B217546F8'
+$Version        = '5.0.0'
+$ExpectedSha256 = 'DFE4CFA886D161D2D9AA46FBAAA0888BE6DB1FD4CA8285C7684F29C885E2A4D6'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'Continue'
