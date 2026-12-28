@@ -103,7 +103,7 @@ UPGRADING FROM VERSION 1
   devices.csv, incident_reports.csv, scan_consent.txt, users.json, secret.key, admin_actions.log, scans\
 - Start the app. Old incidents get the new "Found by" column, old scans count as Deep scans and their
   baselines become the Deep baselines. Today's old log files move to logs\ by themselves.
-- If you changed rules.csv in version 1, use Rules > Upload rules with your old file after the first start.
+- If you changed rules.csv in version 1, use Settings > Known risks > Add my rules with your old file after the first start.
 
 FIRST RUN
 - The window asks for the admin password of the web page and for the permission to scan. Only allow scanning for devices
@@ -111,8 +111,8 @@ FIRST RUN
 - The web page opens. Sign in as admin. It shows a key: type it into an authenticator app on your phone (Google
   Authenticator, Microsoft Authenticator, Aegis or another one), then type the 6 digits that the app shows.
 - Save the 10 recovery codes. They are shown only once.
-- Find devices: tick the devices you want to monitor. Or type them in on Edit devices.
-- Other PCs on your network open https://<this-pc-ip>:1717 (the address is in the window). On the Passwords page you can
+- Find devices: tick the devices you want to monitor. Or type them in under Settings > My devices.
+- Other PCs on your network open https://<this-pc-ip>:1717 (the address is in the window). Under Settings > Passwords you can
   make a "viewer" password for people who may only see what is up or down.
 - The browser warns once ("connection is not private") because the app makes its own certificate. Open the certificate
   details in the browser and compare the SHA-256 fingerprint with the one in Settings, opened on the monitoring PC (server: python app.py
@@ -127,7 +127,7 @@ WHAT THE APP DOES BY ITSELF
   A quick scan looks at every port in the rules list and the 200 most common ports.
 - UDP scan: once a day per device, for services that use UDP (SNMP, TFTP, IPMI, NTP and others). UDP ports often do
   not answer at all. Then nobody can know whether they are open or blocked, so the app calls them unknown.
-- Deep scan: only when you ask for it (Scan details page). It looks at every port in the rules list, the
+- Deep scan: only when you ask for it ("Look deeper" at a device). It looks at every port in the rules list, the
   1,000 most common ports and the operating system, and takes a few minutes per device.
 - Pause stops the pings and the automatic quick scans until you press Resume.
 
@@ -136,16 +136,17 @@ THE WINDOW AND THE TRAY ICON
   sign-in" and Quit. When the web page cannot start because its port is taken, you can choose another port there.
 - Closing the window keeps the monitor running. The icon next to the clock has an orange badge while there is an open
   incident. Its menu: Open web page, Status window, Pause / Resume, Quit.
-- A short message next to the icon tells you about every new incident (Settings page: switch it off).
+- A short message next to the icon tells you about every new incident (Settings > Pop-ups: switch it off).
 
 EMAIL ALERTS
-- Settings page > Email alerts: tick "Send email alerts" and fill in the mail server, port and security (STARTTLS for
-  port 587, SSL for port 465), user name, password, From and "Send to" (several addresses with commas).
-  "Send a test email" checks the settings before you save. Gmail and Outlook need an app password.
+- Settings > Email: turn it on. For Gmail, type your address and an app password (made in your Google account). For another
+  provider also the mail server, port and protection (STARTTLS for port 587, SSL for port 465). Then who gets the alerts
+  (several addresses with commas). "Send a test" checks the settings before you save. Outlook.com does not accept passwords
+  from programs any more, so use another provider or Telegram.
   The saved password is never shown. When you change the mail server or its user, you must type the password again.
 - An email is sent for every new incident and for a device that seems to have moved. Incidents that happen
-  within about 20 seconds of each other are sent as ONE email. "Also send an email when an incident is
-  resolved" adds the recoveries.
+  within about 20 seconds of each other are sent as ONE email. "Also tell me when it is over"
+  adds the recoveries.
 - If an email cannot be sent, the app tries once more after 30 seconds and then shows the reason.
 - To keep the password out of the database, leave it empty and set the NETMON_SMTP_PASSWORD environment variable for the
   Windows user that runs the app.
@@ -155,9 +156,9 @@ TELEGRAM ALERTS (off by default)
   Device names are in them.
 - 1. In Telegram, write /newbot to @BotFather and answer its questions. It shows a token. Keep it secret.
   2. Open your new bot and send it any message.
-  3. Settings page > Telegram alerts: tick "Send Telegram alerts", paste the token, press "Save and find my chat". Check that the
-     name it shows is yours: anyone can write to a bot. When several people wrote, type the right chat ID yourself.
-  4. Press "Send a test message".
+  3. Settings > Telegram: turn it on, paste the token, press "Save and find my chat". Check that the
+     name it shows is yours: anyone can write to a bot. When several people wrote, pick yourself.
+  4. Press "Send a test".
 - Token seen by somebody else: write /revoke to @BotFather and enter the new one.
 
 HEARTBEAT (off by default)
@@ -165,7 +166,7 @@ HEARTBEAT (off by default)
   behind that address warns you when the calls stop. The call holds no data about your network, but the service sees your
   public address.
 - Make an account at a monitoring service that accepts such calls. Make a check with a period of 5 minutes and a grace time of
-  10 minutes, so a normal restart gives no alarm. Paste its https:// address on the Settings page and press "Call it once now".
+  10 minutes, so a normal restart gives no alarm. Paste its https:// address in Settings > Heartbeat and press "Call it now".
 - The calls also stop when the app hangs or no device was checked for 5 minutes. They go on while you paused monitoring.
 - Do not use the monitoring PC itself, or something in the same room, as the service: it would fail together with the PC.
 
@@ -174,7 +175,7 @@ SECURITY (version 4)
   (server mode: exit code 3). The web page uses one port (Settings page, 1717 by default). If that port is
   busy the web page stays off and the app says so (server mode: exit code 4); it never moves to another port.
 - HTTPS: the web page is encrypted with a certificate the app makes on first start (in the web folder;
-  never share web_key.pem). "Make new certificate" in Settings after the PC gets a new IP address.
+  never share web_key.pem). "Make a new certificate" (Settings > This page) after the PC gets a new IP address.
   Admin pages and admin sign-in need HTTPS, except on this PC itself (localhost). With HTTPS turned off, other
   PCs get the viewer pages only. Admins are signed out after 15 minutes without a click; every session ends
   after 8 hours, and all sessions of a user end when that user's password changes.
@@ -182,8 +183,8 @@ SECURITY (version 4)
   code from a shared key and the time, so nothing is sent. Each code works once. 5 wrong tries lock that address out for 5
   minutes, 10 wrong codes from any addresses block the codes for 5 minutes. This cannot be switched off.
   The first app can only be connected on this PC. Viewers sign in with their password only.
-- Phone lost: type a recovery code in place of the 6 digits (each works once; you get a message when one was used). Passwords
-  page: make new ones. No recovery code left, or password forgotten: "Reset the admin sign-in" in the window, or
+- Phone lost: type a recovery code in place of the 6 digits (each works once; you get a message when one was used). Settings >
+  Recovery: make new ones. No recovery code left, or password forgotten: "Reset the admin sign-in" in the window, or
   python app.py --reset-admin in a Command Prompt as Administrator. The codes need the right time: keep the clocks of the
   PC and the phone on automatic.
 - With the Windows service, the web page runs as its own account. It has no access to the data and can only ask the engine
@@ -194,29 +195,42 @@ SECURITY (version 4)
   normal, settings, exports, pause) is written to journal\events.jsonl. Each line is chained to the one before
   it with a secret key (data\journal\journal.key). The log and the incident list
   are checked at start and every hour; a change made outside the app opens a High "Log integrity problem"
-  incident. Alert emails carry a "Log anchor": keep them, and paste one into the Log page to
+  incident. Alert emails carry a "Log anchor": keep them, and paste one into Settings > The log to
   prove later that the log was not rewritten. This detects tampering; it cannot stop someone with full
   control of the PC.
 
 THE WEB PAGE
-Viewers see the Devices page only, without addresses. Admins see all of these:
-- Dashboard      incidents in the last 7 days compared with the 7 days before, a bar per day, counts by type, severity and
-                 device. Click a device name for its own dashboard (7 or 30 days, time without a ping answer).
-- Devices        status, last check, risk and last scan per device. Check now, Pause / Resume, the permission to scan, and
-                 the question about a device that moved. Refreshes every 10 seconds.
-- Scan details   plain-English explanation per device: why each finding matters, how to fix it and how sure the app is:
-                 Confirmed (the service was recognised), Likely (nmap was not certain) or Not confirmed (only the port is
-                 known). Deep scan starts here, for one or all devices. "Accept as normal" saves a scan as the device's
-                 normal state (its baseline).
-- Incidents      open and recent incidents, and Export CSV (archived ones too).
-- Edit devices   type them in, one per line. Or upload a CSV file whose first line is  device_name,ip_address  (up to 100
-                 devices). An upload REPLACES the whole list. If any line is wrong, nothing is changed and the wrong lines
-                 are listed. Before every upload or "Empty the list" a copy is saved, which you can put back here.
-- Find devices   looks for devices on the monitoring PC's network (a /24) and suggests which ones to monitor.
-- Rules          upload or restore your own rules (see RULES below).
-- Log            check the tamper-evident log, accept a difference you have checked, check an anchor.
-- Settings       email and Telegram alerts, the heartbeat, web page, tray messages, a new certificate.
-- Passwords      admin and viewer passwords, new recovery codes.
+Three places: My network, History and Settings. The Back button of the browser goes one step back, Esc too.
+Viewers see My network only, without kinds, addresses and risks: just what is up or down.
+
+- My network     a map of your devices, grouped by kind round the eye. Red = needs you, gray = did not answer. The left side
+                 lists what needs you, the most urgent first. Pick a group or a device to go closer. "Find" searches names,
+                 kinds and addresses. The page refreshes itself every 10 seconds. If it cannot, a red bar says how old the
+                 data is.
+- One device     three steps: What is wrong, Why it matters, How to fix it. "I did it, check again" checks that device now and
+                 says whether the problem is gone. A quick scan takes about half a minute, a deep or UDP scan some minutes.
+                 "This is normal" accepts everything new that this scan found on the device. Risks stay.
+                 Below: what the scans found and how sure the app is (Confirmed = the service was recognised, Likely = nmap was
+                 not certain, Not confirmed = only the port is known), "Look deeper" (a deep scan), the last 7 or 30 days, and
+                 the technical details.
+- Devices that   when three or more devices stop answering within a minute, they are shown as one problem, with the switch or
+  went quiet     Wi-Fi box to look at first. This is a guess: the app cannot see your cables.
+  together
+- History        what happened, day by day. Every cell of the honeycomb is a day. Choose Went quiet, Risks or Changes, or save
+                 the whole list as a CSV file (archived incidents too).
+- Settings       one tile per setting:
+    Email, Telegram, Heartbeat, Pop-ups     how the app reaches you (see the chapters above)
+    Find new        looks for devices on the monitoring PC's network (a /24). Tick the ones to watch.
+    My devices      add, change or remove one device, and choose its kind. "The whole list at once": type it, or upload a CSV
+                    file whose first line is  device_name,ip_address  (up to 100 devices). This REPLACES the whole list. If any
+                    line is wrong, nothing is changed. A copy is saved before, which you can put back here.
+    Scanning        pause, allow scanning, a deep scan of all devices
+    Known risks     how many rules there are, and your own rules (see RULES below)
+    Passwords       for the admin and the viewer
+    Recovery        how many recovery codes are left, and new ones
+    This page       who can open it, HTTPS, port, certificate
+    The log         check the tamper-evident log, accept a difference you have checked, check the code of an alert email
+    Light or dark   only for your own screen
 
 INCIDENTS FROM SCANS
 - Risky service open: a service from the rules list that is marked "opens_incident = yes" was found, on any port. When
@@ -228,7 +242,7 @@ INCIDENTS FROM SCANS
   new just because it looks at fewer ports than a Deep scan.
 - A Quick scan closes only incidents a Quick scan found, and only for ports it looks at. It never closes
   anything a Deep scan found. A Deep scan can close any incident except UDP ones, which only a UDP scan closes. A UDP
-  port that stops answering is unknown, not closed, so its incident stays open. "Accept as normal" also closes them.
+  port that stops answering is unknown, not closed, so its incident stays open. "This is normal" closes changes, not risks.
 - A scan that was cut short, or a device that did not answer, never closes an incident.
 - If you type a new IP address for a device, it starts with a new normal state, because it may be another
   device. After a confirmed move (next chapter) it keeps the old one.
@@ -236,7 +250,7 @@ INCIDENTS FROM SCANS
 
 A DEVICE THAT MOVED TO A NEW ADDRESS
 - When a device whose network card (MAC address) is known stops answering, the app looks once on its
-  network for that MAC address. If it answers at a new IP address, the Devices page asks you to confirm.
+  network for that MAC address. If it answers at a new IP address, the web page asks you to confirm.
   The address is never changed by itself, because a MAC address can be copied by another device.
 - Until you confirm, the device stays "No response" and its incident stays open.
 - Every answer is written to the logs.
@@ -250,7 +264,7 @@ RULES (known risky services and ports covered)
   Optional: protocol (tcp, udp or tcp+udp), matches (see the top of matching.py), attack (ATT&CK technique IDs).
   risk is High, Medium, Low or Unverified. opens_incident is yes or no.
   A port that is not in the list is shown as "Unverified". Unknown never means safe.
-- Upload rules (Rules page): choose a CSV file with the same columns.
+- Add my rules (Settings > Known risks): choose a CSV file with the same columns.
   - The same port replaces your earlier rule or hides the built-in one. New ports are added. Other rows stay.
   - If any row is wrong, nothing is changed and the page shows the row and
     column of every problem.
@@ -260,9 +274,9 @@ RULES (known risky services and ports covered)
 - Backups: before every upload or restore your my_rules.csv is copied to
       backups\rules\my_rules_YYYY-MM-DD_HHMMSS.csv   (rules_... files are whole tables from 4.2.0 or older)
   The newest 20 copies are kept; older ones are deleted.
-- Saved copies (Rules page): choose Put back. The current rules
+- Saved copies (same place): choose "Put this copy back". The current rules
   are copied to the backups folder first, so a restore can be undone the same way.
-- Tip: make your changes in Excel, save them as "CSV UTF-8" and use Upload rules. Do not start a text with = + - or @.
+- Tip: make your changes in Excel, save them as "CSV UTF-8" and use "Add my rules". Do not start a text with = + - or @.
 
 FILES AND LOGS
 Everything here except the program and the web folder is in the data folder. Only administrators can open it.
@@ -288,7 +302,7 @@ Everything here except the program and the web folder is in the data folder. Onl
 - NetworkMonitor-Setup.exe  the one setup file people run to install it (made by build.bat)
 
 FILES YOU CAN EDIT
-- my_rules.csv       your own rules: what an open port means, its risk and whether it opens an incident (or use Upload rules)
+- my_rules.csv       your own rules: what an open port means, its risk and whether it opens an incident (or use "Add my rules")
 - device_types.csv   keywords that decide the device type guess
 
 TESTS AND TOOLS

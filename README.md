@@ -58,7 +58,7 @@ Full instructions (server mode, email setup, rules, upgrading) are in [`docs/USE
 
 ## Web interface
 
-Open **https://localhost:1717** and select **Log in**. Viewers see which devices are up. Admins also get the dashboard, scan details, incidents, device editing, finding devices, rules, the tamper-evident log, settings and passwords. The public start page shows no data about your network. The layout and logo are in `web_assets/`.
+Open **https://localhost:1717** and select **Log in**. You see your network as a map, grouped by the kind of device. Admins pick what needs them and get three steps: what is wrong, why it matters, how to fix it. **History** shows what happened day by day, and **Settings** holds everything else, such as devices, alerts, rules, the tamper-evident log and passwords. Viewers only see whether devices are up or down. It also works on a phone, and in light or dark. The public start page shows no data about your network. The page is made of our own files in `web_assets/`; nothing is loaded from the internet.
 
 ## Configuration
 

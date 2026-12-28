@@ -24,6 +24,13 @@ NOT RELEASED YET (changes after 4.3.0):
 - New: an icon next to the clock when Network Monitor runs as a Windows service, to open the web page and to stop or start
   the monitoring. Before, that was only possible in services.msc or the Task Manager.
 - Fixed: build.bat refused to run while the services ran, and said to quit from a tray icon that did not exist.
+- New look for the web page: a map of your devices by kind instead of tables, one problem at a time in three steps (what is
+  wrong, why it matters, how to fix it), a history by day, and one place for all settings. For phones too, light or dark.
+- New: "I did it, check again" on every problem starts a real check or scan and says whether the problem is gone.
+- New: when three or more devices stop answering within a minute, the page shows one problem and suggests, as a guess, which
+  box to look at first.
+- New: every device has a kind (camera, printer ...), guessed from the scan. An admin can change it.
+- Old bookmarks such as /admin/incidents lead to the new page.
 - Settings can no longer be changed by editing settings.json. Use the Settings page.
 
 IN 4.3.0:

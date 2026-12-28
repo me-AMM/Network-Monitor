@@ -294,7 +294,7 @@ The engine answers only what is on a fixed list (every function marked with `@al
 
 ### 4. The web page does everything (`engine_actions.py`, `web_admin.py`, `gui.py`)
 
-`engine_actions.py` does the work, `web_admin.py` draws the pages. The window shrank from 1,889 to about 240 lines. It keeps what the web page cannot do itself: the first password, another port when the page cannot start, and the reset of the admin sign-in.
+`engine_actions.py` does the work, `web_admin.py` hands the buttons of the page on to it. The window shrank from 1,889 to about 240 lines. It keeps what the web page cannot do itself: the first password, another port when the page cannot start, and the reset of the admin sign-in.
 
 The mail password is never sent to the browser. If you change the mail server, you must type the password again. Otherwise someone with a stolen session could enter their own server and receive the saved password.
 
@@ -354,3 +354,62 @@ Collisions were found in SHA-1: two texts with the same hash. HMAC does not depe
 
 **5. Six digits are only a million possibilities. Can they be guessed?**
 Not in practice. The attacker needs the password first. After 5 wrong tries the address waits 5 minutes, and after 10 wrong codes from any addresses that user waits too. That is about 2,900 tries a day against codes that change every 30 seconds, with three valid at a time: a chance of under 1% per day, and every try is in the log.
+
+## Phase 4, part 2: the new look
+
+### 1. One page that asks for data (`web.py`, `web_assets/app.js`)
+
+Before, the server drew a new page for every click. Now the browser loads one page and a few small scripts, and then only asks for data (`/api/net`, `/api/history` ...). Every button sends a form and gets a short text back. That makes the zoom and the live updates possible.
+
+The rules for security did not change. The engine still checks the session and the role on every request. The scripts are our own files: the page forbids scripts from other places and scripts inside the page. A device name can hold anything, even program code, so every text goes through one function (`esc`) before it is shown.
+
+### 2. The map (`net.js`, `art.js`)
+
+Devices are grouped by kind (`kinds.py`). The kind is a guess from the scan: ports, maker, operating system. An admin can overrule it. Each group is a patch of honeycomb. A group starts at the eye and moves outwards until it overlaps nothing, so the map fits for 1 device and for 100. The drawings are written by us as shapes, so there are no image files to load.
+
+### 3. Three steps instead of a report (`stories.py`, `device.js`)
+
+`stories.py` turns an incident into five things: a short name, what is wrong, why it matters, how to fix it, and how sure we are. The texts come from the rules and the scan. The page shows one step at a time.
+
+"I did it, check again" starts a real check in the engine. The page notes the time. Only a check or scan that ended after that time counts as an answer. If the scan could not finish, the page says that it does not know. It never says "fixed" because of an old result.
+
+### 4. "They went quiet together"
+
+If three or more devices stop answering within 60 seconds, one shared box is the likely cause. So the page shows one problem, not twenty. If one of the devices is a router or Wi-Fi box, it is named as the place to start. We cannot see cables, so the page calls this a guess.
+
+### 5. History (`history.js`)
+
+The same incidents as before, told as sentences and sorted by day. An outage of many devices is one entry. The CSV export still has every incident.
+
+### Known limits
+
+- Tested with pretend devices in Edge without a window, also at phone size. Not tested with 100 real devices, on a real phone, or in Firefox and Safari.
+- A viewer sees names, but no kinds, addresses or risks. So all devices have the same picture there.
+- Two causes at the same moment look like one outage. An outage where devices drop out more than 60 seconds apart looks like several.
+- The page needs JavaScript. Without it only the start page and the sign-in work.
+- Old incidents that ended long ago are only in the CSV export.
+
+### Check by hand
+
+1. Open the page, pick a group, then a device. The Back button and Esc go one step back.
+2. Switch off a device you own. After about two minutes it is red. Switch it on, choose "I did it, check again": it says the device is back.
+3. Switch off a Wi-Fi box with three or more devices behind it. The page shows one problem.
+4. Open the page on your phone. Sign in as the viewer and as the admin.
+5. Settings: change the kind of one device, and choose light, then dark.
+
+### Five questions an examiner may ask
+
+**1. Why no framework such as React?**
+The page has three places and about 1,000 lines. A framework would add hundreds of packages to check and update, and the team must be able to explain every line.
+
+**2. The browser now gets data and draws it. Can a viewer read hidden data?**
+No. The engine leaves it out before it answers. A viewer's answer holds only name, status and time. A test checks this, and that every admin button refuses a viewer.
+
+**3. What if a device calls itself `<script>...`?**
+It is shown as text. Two walls stand in the way: `esc()` turns the signs into harmless text, and the browser is told to run only scripts from our own files.
+
+**4. How do you know that "fixed" is true?**
+The check must have ended after the button was pressed, it must have finished, and the incident must be closed by the engine. If one of these is missing, the page does not say it.
+
+**5. How sure is the "went quiet together" message?**
+It is a guess from the time only, and the page says so. It changes no data: every device still has its own incident in the log and in the export.
