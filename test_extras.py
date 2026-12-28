@@ -165,7 +165,13 @@ def test_tray(check):
     check("tray alert preserves the logo and adds an alert badge",
           normal.getpixel((32, 32)) == alert.getpixel((32, 32)) and normal.tobytes() != alert.tobytes())
     small = tray.make_icon(False, 16)
-    check("16 px icon uses the new brand", small.size == (16, 16))
+    with Image.open(monitor.resource(os.path.join("web_assets", "logo_small.png"))) as source:
+        simple = source.convert("RGBA").resize((16, 16), Image.Resampling.LANCZOS)
+    check("16 px icon is the simpler drawing", small.tobytes() == simple.tobytes())
+    check("the corners of the icon are transparent", normal.getpixel((0, 0))[3] == 0 and small.getpixel((0, 0))[3] == 0)
+    check("program, browser tab and drawing are the same icon",
+          open(monitor.resource("netmon.ico"), "rb").read() == open(monitor.resource(os.path.join("web_assets", "favicon.ico")), "rb").read()
+          and Image.open(monitor.resource("netmon.ico")).convert("RGBA").tobytes() == tray.make_icon(False, 256).tobytes())
     ico_path = os.path.join(tmp, "netmon.ico")
     tray.save_ico(ico_path)
     ico = Image.open(ico_path)

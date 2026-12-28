@@ -30,6 +30,7 @@ NOT RELEASED YET (changes after 4.3.0):
 - New: when three or more devices stop answering within a minute, the page shows one problem and suggests, as a guess, which
   box to look at first.
 - New: every device has a kind (camera, printer ...), guessed from the scan. An admin can change it.
+- New program icon: the eye of the new page on a berry hexagon.
 - Old bookmarks such as /admin/incidents lead to the new page.
 - Settings can no longer be changed by editing settings.json. Use the Settings page.
 

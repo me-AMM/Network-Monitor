@@ -1,7 +1,7 @@
 """System tray icon (needs:  pip install pystray pillow - build.bat does this).
 
 Menu: Open web page, Status window, Pause / Resume, Quit.
-The icon (an eye watching the network) uses the purple brand, with an orange badge while there is an open incident.
+The icon is the eye of the web page on a berry hexagon, with an orange badge while there is an open incident.
 
 pystray calls the menu functions from its own thread, so they only hand a command to the window
 (on_command), and the window carries it out from its own thread.
@@ -20,10 +20,10 @@ def available():
 
 
 def make_icon(alert=False, size=64):
-    """Use the supplied brand throughout the GUI and tray; keep a small alert badge."""
+    """The icon of the program in any size, with a red badge when alert is on. Up to 32 pixels it is a simpler drawing with thicker lines."""
     from PIL import Image, ImageDraw
     folder = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    with Image.open(os.path.join(folder, "web_assets", "logo.png")) as source:
+    with Image.open(os.path.join(folder, "web_assets", "logo_small.png" if size <= 32 else "logo.png")) as source:
         img = source.convert("RGBA")
     if alert:
         side = img.width
@@ -41,7 +41,7 @@ TRAY_SIZE = 32          # Windows tray icon
 
 def save_ico(path):
     """The program icon for Windows (.exe, shortcut, title bar): one file with every size Windows asks for,
-    each rendered from the supplied brand."""
+    each made by make_icon()."""
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     frames = [make_icon(False, s) for s in sizes]
     frames[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
