@@ -88,6 +88,22 @@ def upload_devices(api, caller, filename, text):
         return _upload_devices(api, caller, path, _name(filename))
 
 
+def _changed(problem):
+    if problem:
+        raise Problem(problem)
+
+
+@allow("admin")
+def edit_device(api, caller, name, new_name, address, kind):
+    """name = the device as it is called now, "" to add one. kind = see kinds.py, "" to let the scan decide."""
+    _changed(api._on_main(api.svc.edit_device, str(name), str(new_name), str(address), str(kind), who=caller.who))
+
+
+@allow("admin")
+def remove_device(api, caller, name):
+    _changed(api._on_main(api.svc.remove_device, str(name), who=caller.who))
+
+
 @allow("admin")
 def empty_devices(api, caller):
     problem, saved = api._on_main(api.svc.empty_devices, who=caller.who)

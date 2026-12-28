@@ -14,7 +14,7 @@ Everything that happens is handed to the listeners on the caller's thread when p
 """
 import collections, os, queue, subprocess, threading, time
 
-import data_dir, device_ids, devices_io, discovery, engine_api, events, mailer, monitor, outside, scanflow, scanner, scheduler, settings, shared, store, users
+import data_dir, device_ids, devices_io, discovery, engine_api, events, kinds, mailer, monitor, outside, scanflow, scanner, scheduler, settings, shared, store, users
 from worker import MonitorWorker
 
 try:
@@ -434,6 +434,30 @@ class Service:
         extra = " New devices get a quick scan straight away." if changed and self.has_consent() else ""
         self._alert(f"Saved {plural(len(devices), 'device')}. Checking them now.{extra}", 6, error=False)
         return None
+
+    def edit_device(self, name, new_name, new_ip, kind, who=None):
+        """Changes one device, or adds one when name is empty. kind = see kinds.py, "" = the guess. Returns a problem or None."""
+        if kind and kind not in kinds.KINDS:
+            return "Choose what it is from the list."
+        if name and name not in dict(self.devices):
+            return f"There is no device called {name} any more."
+        new = [(new_name, new_ip) if n == name else (n, ip) for n, ip in self.devices] + ([] if name else [(new_name, new_ip)])
+        new, problem = shared.validate_devices(new)
+        if not problem and new != self.devices:
+            problem = self.save_devices(new, who)
+        if problem:
+            return problem
+        if kind != kinds.chosen().get(name, ""):
+            events.audit("DEVICE_KIND_CHANGED", *_by(who), target=new_name.strip(), kind=kind or "(from the scan)")
+        kinds.choose(new_name.strip(), kind, old_name=name)
+        return None
+
+    def remove_device(self, name, who=None):
+        """Returns a problem or None."""
+        left = [(n, ip) for n, ip in self.devices if n != name]
+        if len(left) == len(self.devices):
+            return f"There is no device called {name} any more."
+        return self.save_devices(left, who)
 
     def upload_devices(self, path, name=None, who=None):
         """Replaces the device list with a checked CSV file. Returns (problems, backup_path)."""

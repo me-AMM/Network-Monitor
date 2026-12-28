@@ -10,7 +10,7 @@ web page process cannot read the database, the journal or a password hash, and c
 still do is misuse the session of an admin who is signed in at that moment: "ip" and "secure" are only what the web page says."""
 import csv, hashlib, io, json, os, secrets, threading, time
 
-import csv_safe, events, monitor, rules, scanflow, settings, shared, totp, users
+import csv_safe, events, kinds, monitor, rules, scanflow, settings, shared, totp, users
 
 ADMIN_IDLE = 15 * 60           # an admin session ends after 15 minutes without a click
 SESSION = 8 * 3600             # every session ends after 8 hours
@@ -343,14 +343,15 @@ class Api:
                  "time": snaps.get(n, {}).get("time", "never")} for n, ip in devices]
         if caller.role != "admin" or not caller.secure:
             return {"rows": [{k: r[k] for k in ("name", "status", "time")} for r in rows], "moves": []}
-        since = {}
+        since, chosen = {}, kinds.chosen()
         for r in reports:
             if r["status"] == "Open":
                 since.setdefault(r["device_name"], r["detected_at"])
         for row in rows:
             entry = scans.get(row["name"])
             sc = scanflow.shown(entry)
-            row.update(type=sc["device_type"] if sc else "", risk=scanflow.device_risk(entry), since=since.get(row["name"], ""),
+            row.update(kind=chosen.get(row["name"]) or kinds.guess(entry), chosen=chosen.get(row["name"], ""),
+                       type=sc["device_type"] if sc else "", risk=scanflow.device_risk(entry), since=since.get(row["name"], ""),
                        scan=f"Scanning ({busy[row['name']]})" if busy.get(row["name"]) else
                        f"{sc['scan_type']}, {shared.age_text(sc['scan']['scanned_at'])}" if sc else "")
         return {"rows": rows, "moves": moves}
