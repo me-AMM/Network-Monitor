@@ -38,6 +38,8 @@ DefaultGroupName=Network Monitor
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#ExeName}
 SetupIconFile=netmon.ico
+; Tells Windows at the end to load icons again. Without it, an upgrade can keep showing the old one.
+ChangesAssociations=yes
 OutputDir=.
 OutputBaseFilename=NetworkMonitor-Setup
 Compression=lzma2/max
@@ -70,10 +72,11 @@ Source: "dist\NetworkMonitor\*"; DestDir: "{app}"; Flags: ignoreversion recurses
 Source: "docs\USER_GUIDE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Network Monitor"; Filename: "{app}\{#ExeName}"
+; IconFilename: Windows remembers icons by file name, and this file was never used for a shortcut before.
+Name: "{group}\Network Monitor"; Filename: "{app}\{#ExeName}"; IconFilename: "{app}\_internal\web_assets\favicon.ico"
 Name: "{group}\Network Monitor User Guide"; Filename: "{app}\docs\USER_GUIDE.txt"
 Name: "{group}\Uninstall Network Monitor"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Network Monitor"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\Network Monitor"; Filename: "{app}\{#ExeName}"; IconFilename: "{app}\_internal\web_assets\favicon.ico"; Tasks: desktopicon
 ; A Windows service cannot show an icon next to the clock, so a small program does, for everyone who signs in.
 Name: "{commonstartup}\Network Monitor icon"; Filename: "{app}\{#ExeName}"; Parameters: "--icon"; Tasks: service
 
