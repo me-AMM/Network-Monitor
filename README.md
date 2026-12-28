@@ -6,6 +6,12 @@ A Windows network monitoring tool that pings your devices, scans them with **Nma
 
 > **Authorized use only.** Scan only devices and networks you own or have written permission to test. The app asks for explicit scan consent on first run and does not scan until you give it.
 
+## Demo video
+
+[![Watch the 5-minute demo on YouTube](docs/demo_preview.jpg)](https://youtu.be/KLA3natRr9A)
+
+[Watch the 5-minute demo on YouTube](https://youtu.be/KLA3natRr9A). It has no voice; pop-up text explains each step.
+
 ## Features
 
 - **Uptime monitoring:** pings every device every 30 s; one incident opens after three failed checks in a row and closes when the device returns.
