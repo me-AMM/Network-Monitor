@@ -21,7 +21,7 @@
 ; The files keep their normal formats (no encryption).
 
 #define AppName "Network Monitor"
-#define AppVersion "4.3.0"
+#define AppVersion "5.0.0"
 #define AppPublisher "Project 76"
 #define ExeName "NetworkMonitor.exe"
 #define TaskName "Network Monitor"
@@ -36,7 +36,7 @@ AppPublisher={#AppPublisher}
 DefaultDirName={autopf}\Network Monitor
 DefaultGroupName=Network Monitor
 DisableProgramGroupPage=yes
-UninstallDisplayIcon={app}\{#ExeName}
+UninstallDisplayIcon={app}\_internal\web_assets\favicon.ico
 SetupIconFile=netmon.ico
 ; Tells Windows at the end to load icons again. Without it, an upgrade can keep showing the old one.
 ChangesAssociations=yes
@@ -59,6 +59,8 @@ Name: "firewall"; Description: "Open the web page port (1717) for my local netwo
 [InstallDelete]
 ; The libraries of the version before, so no old or foreign file stays between the new ones.
 Type: filesandordirs; Name: "{app}\_internal"
+; An uninstaller of an older version that lost its list of files (.dat) cannot do anything any more.
+Type: files; Name: "{app}\unins000.exe"; Check: OldUninstallerIsDead
 ; Made again below when the services are chosen.
 Type: files; Name: "{commonstartup}\Network Monitor icon.lnk"
 
@@ -75,7 +77,7 @@ Source: "docs\USER_GUIDE.txt"; DestDir: "{app}\docs"; Flags: ignoreversion
 ; IconFilename: Windows remembers icons by file name, and this file was never used for a shortcut before.
 Name: "{group}\Network Monitor"; Filename: "{app}\{#ExeName}"; IconFilename: "{app}\_internal\web_assets\favicon.ico"
 Name: "{group}\Network Monitor User Guide"; Filename: "{app}\docs\USER_GUIDE.txt"
-Name: "{group}\Uninstall Network Monitor"; Filename: "{uninstallexe}"
+Name: "{group}\Uninstall Network Monitor"; Filename: "{uninstallexe}"; IconFilename: "{app}\_internal\web_assets\favicon.ico"
 Name: "{autodesktop}\Network Monitor"; Filename: "{app}\{#ExeName}"; IconFilename: "{app}\_internal\web_assets\favicon.ico"; Tasks: desktopicon
 ; A Windows service cannot show an icon next to the clock, so a small program does, for everyone who signs in.
 Name: "{commonstartup}\Network Monitor icon"; Filename: "{app}\{#ExeName}"; Parameters: "--icon"; Tasks: service
@@ -102,6 +104,11 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#TaskName}"" /F"; Flags: runhidden; RunOnceId: "DelLogonTask"
 
 [Code]
+function OldUninstallerIsDead: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\unins001.dat')) and not FileExists(ExpandConstant('{app}\unins000.dat'));
+end;
+
 function NmapInstalled: Boolean;
 begin
   Result := FileExists(ExpandConstant('{commonpf}\Nmap\nmap.exe')) or

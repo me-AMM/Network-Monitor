@@ -1,8 +1,8 @@
-NETWORK MONITOR 4.3.0 - SECURITY FIX AND REAL DETECTION
+NETWORK MONITOR 5.0.0 - A NEW BASE AND A NEW LOOK
 
-SECURITY: upgrade from any older version and set new passwords. See "Security" under Bug fixes.
+Before you upgrade, read "UPGRADING FROM VERSION 4.3.0" in docs/USER_GUIDE.txt. The first admin sign-in is on the monitoring PC.
 
-NOT RELEASED YET (changes after 4.3.0):
+NEW IN 5.0.0:
 
 - Fixed: a deep scan did not recognise some MQTT brokers (seen with Mosquitto) and closed the correct incident of
   the quick scan, which then opened a new one.
@@ -34,7 +34,9 @@ NOT RELEASED YET (changes after 4.3.0):
 - Old bookmarks such as /admin/incidents lead to the new page.
 - Settings can no longer be changed by editing settings.json. Use the Settings page.
 
-IN 4.3.0:
+IN 4.3.0 - SECURITY FIX AND REAL DETECTION:
+
+SECURITY: upgrade from 4.2.0 or older and set new passwords. See "Security" under Bug fixes.
 
 Real detection:
 

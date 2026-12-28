@@ -268,7 +268,7 @@ Pinning does not mean never updating. It means that an update is a decision: we 
 
 ## Phase 4: a stronger base
 
-Not done yet from the plan: a new lab run and the release.
+Not done yet from the plan: a new lab run for 5.0.0. The lab numbers in this document are from the versions named there.
 
 ### 1. A Windows service (`winservice.py`, `app.run_service`)
 
